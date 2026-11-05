@@ -1088,6 +1088,7 @@ function bindLiveRows(host) {
     tr.addEventListener('click', (e) => {
       const nid = +tr.dataset.nid;
       if (e.target.closest('[data-open]')) { openApp(nid); return; }
+      if (e.detail > 1 && !(tr.dataset.kind === 'app' && e.detail === 2)) return; // keeps the word or line just selected
       state.liveSel = sel();
       if (e.target.closest('[data-caret]') || (tr.dataset.kind === 'app' && e.detail === 2)) {
         if (state.liveExpanded.has(nid)) state.liveExpanded.delete(nid); else state.liveExpanded.add(nid);
@@ -1102,6 +1103,72 @@ function bindLiveRows(host) {
     });
   });
 }
+
+/* ---- text selection and copy ---- */
+// Pages repaint on timers, which would wipe a selection while it is being made or copied. Those timers ask selectionHold()
+// and skip their repaint. The hold ends by itself, so a forgotten selection cannot leave a live page frozen.
+const SELECTION_HOLD_MS = 30_000;
+let mouseHeld = false;
+let pressAt = null;
+let selectionChangedAt = 0;
+function selectedText() {
+  const s = getSelection();
+  if (!s || s.isCollapsed || !s.anchorNode?.parentElement?.checkVisibility()) return '';
+  return s.toString().trim();
+}
+function selectionHold() {
+  return mouseHeld || (Date.now() - selectionChangedAt < SELECTION_HOLD_MS && !!selectedText());
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); toast(t('ui.copied')); } catch (e) { toast(e.message); }
+}
+function showCopyMenu(x, y, text) {
+  const menu = $('#ctx');
+  menu.innerHTML = `<button><span>${esc(t('ui.copy'))}</span><bdi class="copy-preview">${esc(text.replace(/\s+/g, ' ').slice(0, 80))}</bdi></button>`;
+  $('button', menu).addEventListener('click', () => { menu.classList.add('hidden'); copyText(text); });
+  menu.classList.remove('hidden');
+  const r = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - r.width - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - r.height - 8))}px`;
+}
+// The text a right-click landed on: only an element that holds text itself, so empty space in a card copies nothing.
+function textUnderPointer(el) {
+  if (el.closest('input, textarea, select, svg, canvas, .ctx, button:not(.dev)')) return '';
+  const hasOwnText = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
+  return hasOwnText ? el.innerText.trim() : '';
+}
+window.addEventListener('mousedown', (e) => {
+  if (e.button !== 0) return;
+  pressAt = { x: e.clientX, y: e.clientY };
+  mouseHeld = !e.target.closest('button, input, select, textarea, label');
+}, true);
+window.addEventListener('mouseup', () => { mouseHeld = false; }, true);
+window.addEventListener('blur', () => { mouseHeld = false; });
+document.addEventListener('selectionchange', () => { selectionChangedAt = Date.now(); });
+document.addEventListener('copy', () => toast(t('ui.copied')));
+// Finishing a drag over a clickable row must select its text, not open or re-render the row.
+window.addEventListener('click', (e) => {
+  if (!pressAt || Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) < 4 || !selectedText()) return;
+  e.stopImmediatePropagation();
+  $('#ctx').classList.add('hidden');
+}, true);
+// Right-clicking selected text copies it, ahead of any row menu.
+window.addEventListener('contextmenu', (e) => {
+  $('#ctx').classList.add('hidden');
+  const text = selectedText();
+  if (!text || e.target.closest('input, textarea, select') || !getSelection().containsNode(e.target, true)) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  showCopyMenu(e.clientX, e.clientY, text);
+}, true);
+// Anywhere without a menu of its own, offer the text under the pointer.
+document.addEventListener('contextmenu', (e) => {
+  if (e.defaultPrevented) return;
+  const text = textUnderPointer(e.target);
+  if (!text) return;
+  e.preventDefault();
+  showCopyMenu(e.clientX, e.clientY, text);
+});
 
 /* ---- process actions (Task Manager) ---- */
 function liveApp(nid) { return state.live?.processes.find((p) => p.nid === nid); }
@@ -1153,6 +1220,12 @@ function showProcMenu(x, y, sel) {
   items.push(['loc', t('pa.openLoc'), path ? '' : 'disabled']);
   items.push(['search', t('pa.search')]);
   items.push(['details', t('pa.details')]);
+  items.push(['-']);
+  const exe = app?.name || sel.name;
+  const shownName = appName(liveRows().find((p) => p.nid === sel.nid) || { name: sel.name });
+  items.push(['copyName', t('pa.copyName')]);
+  if (exe && exe !== shownName) items.push(['copyExe', t('pa.copyExe')]);
+  if (path) items.push(['copyPath', t('pa.copyPath')]);
   const ext = new Map();
   for (const f of PROC_MENU_EXT) {
     let more = [];
@@ -1166,8 +1239,8 @@ function showProcMenu(x, y, sel) {
     : `<button data-k="${k}" class="${cls || ''}" ${cls === 'disabled' ? 'disabled' : ''}>${esc(label)}</button>`).join('');
   menu.classList.remove('hidden');
   const r = menu.getBoundingClientRect();
-  menu.style.left = `${Math.min(x, window.innerWidth - r.width - 8)}px`;
-  menu.style.top = `${Math.min(y, window.innerHeight - r.height - 8)}px`;
+  menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - r.width - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - r.height - 8))}px`;
   $$('button', menu).forEach((b) => b.addEventListener('click', async () => {
     menu.classList.add('hidden');
     const k = b.dataset.k;
@@ -1184,21 +1257,26 @@ function showProcMenu(x, y, sel) {
     else if (k === 'loc') call('openFileLocation', { path });
     else if (k === 'search') call('searchOnline', { q: `${app?.name || sel.name} ${state.procIndex.get(sel.nid)?.descr || ''}`.trim() });
     else if (k === 'details') openApp(sel.nid);
+    else if (k === 'copyName') copyText(shownName);
+    else if (k === 'copyExe') copyText(exe);
+    else if (k === 'copyPath') copyText(path);
     else if (ext.has(k)) { try { await ext.get(k).run(); } catch (e) { toast(e.message, 4000); } }
   }));
 }
 document.addEventListener('click', (e) => { if (!e.target.closest('#ctx')) $('#ctx').classList.add('hidden'); });
-document.addEventListener('scroll', () => $('#ctx').classList.add('hidden'), true);
+document.addEventListener('scroll', (e) => { if (e.target !== $('#ctx')) $('#ctx').classList.add('hidden'); }, true);
 
 function onLive(l) {
   state.live = l;
   state.liveHist.push(l);
   if (state.liveHist.length > 180) state.liveHist.shift();
-  $('#recText').textContent = t('rec', { s: fmtInterval(state.settings?.intervalSeconds ?? 5) });
-  renderSelfMeter();
-  if (state.page === 'overview') updateKpisLive();
-  if (state.page === 'live') renderLive();
-  if (state.page === 'settings') { const el = $('#selfNow'); if (el) el.innerHTML = selfText(); }
+  if (!selectionHold()) {
+    $('#recText').textContent = t('rec', { s: fmtInterval(state.settings?.intervalSeconds ?? 5) });
+    renderSelfMeter();
+    if (state.page === 'overview') updateKpisLive();
+    if (state.page === 'live') renderLive();
+    if (state.page === 'settings') { const el = $('#selfNow'); if (el) el.innerHTML = selfText(); }
+  }
   if (PAGES[state.page]?.onLive) try { PAGES[state.page].onLive(l); } catch (e) { console.error(e); }
 }
 function selfText() {
@@ -1511,7 +1589,7 @@ function startPerf() {
   stopPerf();
   perfBuiltFor = null;
   const tick = async () => {
-    if (document.hidden || state.page !== 'perf') return;
+    if (document.hidden || state.page !== 'perf' || selectionHold()) return;
     try { state.perfData = await call('perf'); renderPerf(); } catch (e) { console.error(e); }
   };
   tick();
@@ -2120,7 +2198,7 @@ async function main() {
 
   // Periodic refresh of history views while the range ends at "now" (paused while hidden).
   setInterval(() => {
-    if (document.hidden || state.range.kind === 'custom' || state.drawer) return;
+    if (document.hidden || state.range.kind === 'custom' || state.drawer || selectionHold()) return;
     if (['overview', 'processes', 'insights'].includes(state.page)) { updateSubtitle(); loadPage(); }
   }, 30_000);
 }

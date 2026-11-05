@@ -290,7 +290,7 @@
   }
 
   async function tickLive() {
-    if (S.paused || S.busy || document.hidden || state.page !== ID || S.tab !== 'live') return;
+    if (S.paused || S.busy || document.hidden || state.page !== ID || S.tab !== 'live' || selectionHold()) return;
     S.busy = true;
     try { await refreshLive(); } catch (e) { console.error(e); } finally { S.busy = false; }
   }
@@ -864,7 +864,7 @@
     } else {
       await loadHistory();
       if (seq === S.loadSeq && state.page === ID) {
-        S.histTimer = setInterval(() => { if (!document.hidden && state.page === ID && S.tab === 'history') loadHistory(); }, 15000);
+        S.histTimer = setInterval(() => { if (!document.hidden && state.page === ID && S.tab === 'history' && !selectionHold()) loadHistory(); }, 15000);
       }
     }
   }

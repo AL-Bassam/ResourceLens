@@ -365,7 +365,7 @@
     if (Date.now() - st.lastPoll > 2500) poll();
   }
   async function poll() {
-    if (state.page !== 'rules' || st.busy) return;
+    if (state.page !== 'rules' || st.busy || selectionHold()) return;
     st.busy = true;
     st.lastPoll = Date.now();
     st.tick++;

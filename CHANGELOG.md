@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.2
+
+- Text in the window can be selected with the mouse and copied with Ctrl+C. Previously nothing could be selected. Live pages hold their refresh for up to 30 seconds while text is selected, so the selection is not lost.
+- Right-click menu: Copy for selected text or the text under the pointer, and Copy name, Copy file name and Copy path on process rows. Connection and network usage rows also offer Copy name.
+
 ## 1.4.1
 
 - The sidebar scrolls with the mouse wheel or touch when the window is shorter than the page list. Previously the lower items, such as Settings, were cut off and could not be reached.

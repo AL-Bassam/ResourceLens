@@ -47,7 +47,7 @@
     'net.alertFirstHint': 'إشعار بجانب الساعة حين يتصل تطبيق بالإنترنت لأول مرة. القائمة أعلاه تُسجَّل في الحالتين.',
     'net.cap': 'حد البيانات الشهري', 'net.capHint': '0 يعني بلا حد. يصلك تنبيه عند 90% وعند 100% من الحد.',
     'net.saved': 'تم الحفظ', 'net.copyRemote': 'نسخ العنوان البعيد', 'net.copyHost': 'نسخ اسم المضيف',
-    'net.searchHost': 'البحث عن هذا العنوان على الإنترنت', 'net.copied': 'تم النسخ',
+    'net.searchHost': 'البحث عن هذا العنوان على الإنترنت',
   });
   Object.assign(I18N.en, {
     'nav.network': 'Network', 'title.network': 'Network monitor',
@@ -95,7 +95,7 @@
     'net.alertFirstHint': 'A notification by the clock when an app goes online for the first time. The list above is kept either way.',
     'net.cap': 'Monthly data cap', 'net.capHint': '0 means no cap. You are alerted at 90% and at 100% of it.',
     'net.saved': 'Saved', 'net.copyRemote': 'Copy remote address', 'net.copyHost': 'Copy host name',
-    'net.searchHost': 'Search the web for this address', 'net.copied': 'Copied',
+    'net.searchHost': 'Search the web for this address',
   });
 
   // Mirrors the backend list: Windows itself and kernel pseudo-processes (no .exe) are never offered for blocking.
@@ -300,18 +300,15 @@
       const r = S.connList[+tr.dataset.i];
       if (!r) return;
       const items = [];
-      if (!isProtected(r.name)) items.push(blockItem(r.name, labelOf(r), r.pid));
+      if (!isProtected(r.name)) items.push(blockItem(r.name, labelOf(r), r.pid), '-');
+      items.push({ label: t('pa.copyName'), run: () => copyText(labelOf(r)) });
       if (r.remote) {
-        if (items.length) items.push('-');
-        items.push({ label: t('net.copyRemote'), run: () => copy(r.remote) });
-        if (r.host) items.push({ label: t('net.copyHost'), run: () => copy(r.host) });
+        items.push({ label: t('net.copyRemote'), run: () => copyText(r.remote) });
+        if (r.host) items.push({ label: t('net.copyHost'), run: () => copyText(r.host) });
         items.push({ label: t('net.searchHost'), run: () => call('searchOnline', { q: r.host || r.remoteIp }) });
       }
-      if (items.length) showMenu(e.clientX, e.clientY, items);
+      showMenu(e.clientX, e.clientY, items);
     }));
-  }
-  async function copy(text) {
-    try { await navigator.clipboard.writeText(text); toast(t('net.copied')); } catch (e) { toast(e.message); }
   }
   function showMenu(x, y, items) {
     const menu = $('#ctx');
@@ -355,7 +352,10 @@
     $$('tbody tr', el).forEach((tr) => tr.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       const a = u.apps[+tr.dataset.i];
-      if (a && !isProtected(a.name)) showMenu(e.clientX, e.clientY, [blockItem(a.name, appName(a), 0)]);
+      if (!a) return;
+      const items = isProtected(a.name) ? [] : [blockItem(a.name, appName(a), 0), '-'];
+      items.push({ label: t('pa.copyName'), run: () => copyText(appName(a)) });
+      showMenu(e.clientX, e.clientY, items);
     }));
   }
   function bytesAxis(max) {
@@ -556,8 +556,9 @@
     renderBlocked();
     renderActivity();
     renderNetSettings();
-    S.timers.push(setInterval(loadConn, 2000));
+    S.timers.push(setInterval(() => { if (!selectionHold()) loadConn(); }, 2000));
     S.timers.push(setInterval(() => {
+      if (selectionHold()) return;
       S.ticks++;
       loadSummary();
       loadActivity();
@@ -575,6 +576,7 @@
       }
       S.lastLive = l.ts;
     }
+    if (selectionHold()) return;
     renderMeters();
     drawSparks();
   }
