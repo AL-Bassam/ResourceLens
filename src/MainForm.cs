@@ -9,7 +9,12 @@ namespace ResourceLens;
 /// <summary>Dashboard window: hosts the HTML UI in WebView2 and answers its JSON requests.</summary>
 internal sealed class MainForm : Form
 {
-    const string Host = "resourcelens.app";
+    /// <summary>
+    /// The page's own address. Under the reserved top-level domain .example (RFC 2606/6761: it is never delegated, so
+    /// no one can register it and it never resolves to a real server), and served only by <see cref="OnResource"/>.
+    /// Until 1.4.x it was "resourcelens.app", a name under a real, registrable domain.
+    /// </summary>
+    internal const string Host = "resourcelens.example";
     static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     readonly TrayApp _app;
@@ -90,7 +95,14 @@ internal sealed class MainForm : Form
         core.Settings.AreHostObjectsAllowed = false;
         core.Settings.IsGeneralAutofillEnabled = false;
         core.Settings.IsPasswordAutosaveEnabled = false;
-        core.AddWebResourceRequestedFilter($"https://{Host}/*", CoreWebView2WebResourceContext.All);
+        // Every request to the page's host is answered here — from documents, and from service and shared workers too
+        // (the three-argument form; a runtime too old for it falls back to documents only, which is all the page uses).
+        try { core.AddWebResourceRequestedFilter($"https://{Host}/*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All); }
+        catch (Exception ex) when (ex is NotImplementedException or InvalidCastException or System.Runtime.InteropServices.COMException or ArgumentException)
+        {
+            Log.Write("webview2: request filter for all sources not available; documents only", ex);
+            core.AddWebResourceRequestedFilter($"https://{Host}/*", CoreWebView2WebResourceContext.All);
+        }
         core.WebResourceRequested += OnResource;
         core.WebMessageReceived += OnMessage;
         if (AppCheck.ReportPath is not null) await core.AddScriptToExecuteOnDocumentCreatedAsync(AppCheck.ErrorHook);
