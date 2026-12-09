@@ -9,7 +9,7 @@ namespace ResourceLens;
 internal static class ModNetInit
 {
     [ModuleInitializer]
-    internal static void Init() => Features.Register(new NetFeature());
+    internal static void Init() => Features.Register(() => new NetFeature());
 }
 
 /// <summary>network.json</summary>
@@ -170,7 +170,8 @@ internal sealed class NetFeature : IFeature
             // Without ETW, finding who is online costs a TCP-table call: only spent while the alert is wanted.
             if (s.PerProcessNetwork || alerts || baseline) Detect(s, baseline, alerts);
         }
-        if (s.Ts >= _nextCapCheck) CheckCap(s.Ts);
+        // Recording paused: the cap is counted from the history, which is not growing.
+        if (s.Recording && s.Ts >= _nextCapCheck) CheckCap(s.Ts);
     }
 
     void Detect(FeatureSample s, bool baseline, bool alerts)
@@ -198,7 +199,7 @@ internal sealed class NetFeature : IFeature
         lock (_gate)
             foreach (var name in _online)
             {
-                _lastSeen[name] = s.Ts;
+                if (s.Recording) _lastSeen[name] = s.Ts;
                 if (_known.Add(name)) (fresh ??= new()).Add(name);
             }
         if (fresh is not null) Discovered(fresh, s, baseline, alerts);
@@ -207,12 +208,14 @@ internal sealed class NetFeature : IFeature
     void Discovered(List<string> names, FeatureSample s, bool baseline, bool alerts)
     {
         var paths = new string?[names.Count];
-        if (!baseline)
+        if (!baseline && s.Recording)
             for (int i = 0; i < names.Count; i++)
                 foreach (var p in s.Procs)
                     if (p.Pid > 4 && p.Name.Equals(names[i], StringComparison.OrdinalIgnoreCase) && Native.GetProcessPath(p.Pid) is { } path)
                     { paths[i] = path; break; }
-        _host.Db.Write((c, tx) =>
+        // Recording paused: the alert below still fires (it is a live warning), but neither the app nor the event is
+        // written. The app is known for the rest of this run only; after the next start it counts as new again.
+        if (s.Recording) _host.Db.Write((c, tx) =>
         {
             using var q = Cmd(c, tx, "INSERT OR IGNORE INTO network_seen(name, first_ts, last_ts) VALUES($n, $t, $t)", "$n", "$t");
             foreach (var n in names) { Bind(q, n, s.Ts); q.ExecuteNonQuery(); }

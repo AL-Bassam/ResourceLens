@@ -62,6 +62,17 @@ function registerPage(id, mod, uiItems) {
 }
 // Extra entries for the process context menu: (sel, app, inst) => [{ key, label, cls?, run() }]
 const PROC_MENU_EXT = [];
+// Hooks for the files loaded after this one (safety.js): run once the first answer from the app is in; events the
+// app pushes besides 'live' and 'settings'; and parts of the Settings page (slot -> html, plus a binder per render).
+const ON_INIT = [];
+const HOST_EVENTS = {};
+const SETTINGS_PARTS = {};
+const SETTINGS_BINDERS = [];
+function settingsPart(slot, html, bind) {
+  (SETTINGS_PARTS[slot] ||= []).push(html);
+  if (bind) SETTINGS_BINDERS.push(bind);
+}
+const settingsSlot = (slot) => (SETTINGS_PARTS[slot] || []).map((f) => f(state.draft, state.init)).join('');
 
 const isHidden = (key) => (state.settings?.hidden || []).includes(key);
 const pageShown = (page) => !isHidden(`page:${page}`);
@@ -97,6 +108,7 @@ if (hasHost) {
     const m = e.data;
     if (m.event === 'live') { onLive(m.data); return; }
     if (m.event === 'settings') { state.settings = m.data; state.draft = null; if (state.page === 'settings') renderSettings(); return; }
+    if (m.event) { try { HOST_EVENTS[m.event]?.(m.data); } catch (err) { console.error(err); } return; }
     const p = pending.get(m.id);
     if (!p) return;
     pending.delete(m.id);
@@ -477,9 +489,19 @@ function appName(p) { return (p.descr || (p.name || '').replace(/\.exe$/i, ''));
 function icon(p, cls = '') {
   const letter = esc((p.name || '?')[0].toUpperCase());
   return p.hasIcon !== false && p.nid
-    ? `<img class="${cls}" src="icon/${p.nid}" onerror="this.outerHTML='<span class=&quot;ph ${cls}&quot;>${letter}</span>'">`
+    ? `<img class="${cls}" src="icon/${p.nid}" data-ph="${letter}">`
     : `<span class="ph ${cls}">${letter}</span>`;
 }
+// An icon that cannot be loaded becomes its letter placeholder. One listener for the whole page instead of an
+// onerror attribute on every picture: the page's content policy allows no inline script.
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  if (!(img instanceof HTMLImageElement) || img.dataset.ph === undefined) return;
+  const ph = document.createElement('span');
+  ph.className = `ph ${img.className}`.trim();
+  ph.textContent = img.dataset.ph;
+  img.replaceWith(ph);
+}, true);
 function roleTag(role) { return role && role !== 'app' ? `<span class="role r-${esc(role)}">${esc(roleName(role))}</span>` : ''; }
 /** App name on line 1; role + detail (or exe name) on line 2. */
 function pname(p, extra = '') {
@@ -1266,12 +1288,15 @@ function showProcMenu(x, y, sel) {
 document.addEventListener('click', (e) => { if (!e.target.closest('#ctx')) $('#ctx').classList.add('hidden'); });
 document.addEventListener('scroll', (e) => { if (e.target !== $('#ctx')) $('#ctx').classList.add('hidden'); }, true);
 
+// The sidebar's "Recording every 5s" line. safety.js wraps it to show a paused recording instead.
+let renderRec = () => { $('#recText').textContent = t('rec', { s: fmtInterval(state.settings?.intervalSeconds ?? 5) }); };
+
 function onLive(l) {
   state.live = l;
   state.liveHist.push(l);
   if (state.liveHist.length > 180) state.liveHist.shift();
   if (!selectionHold()) {
-    $('#recText').textContent = t('rec', { s: fmtInterval(state.settings?.intervalSeconds ?? 5) });
+    renderRec();
     renderSelfMeter();
     if (state.page === 'overview') updateKpisLive();
     if (state.page === 'live') renderLive();
@@ -1775,7 +1800,7 @@ function renderStartup() {
   const needAdmin = rows.some((r) => r.needsAdmin) && !state.init.isAdmin;
   $('#suTable').innerHTML = `<table><thead><tr><th>${t('col.name')}</th>${shown('startup', 'publisher') ? `<th>${t('col.publisher')}</th>` : ''}<th>${t('col.status')}</th>${shown('startup', 'source') ? `<th>${t('col.source')}</th>` : ''}<th></th></tr></thead><tbody>
     ${rows.map((r) => `<tr data-id="${esc(r.id)}">
-      <td><div class="icon-cell">${r.path ? `<img src="fileicon?p=${encodeURIComponent(r.path)}" onerror="this.outerHTML='<span class=&quot;ph&quot;>${esc((r.name || '?')[0].toUpperCase())}</span>'">` : `<span class="ph">${esc((r.name || '?')[0].toUpperCase())}</span>`}<div><b>${esc(r.descr || r.name)}</b><span title="${esc(r.command)}">${esc(r.path || r.command)}</span></div></div></td>
+      <td><div class="icon-cell">${r.path ? `<img src="fileicon?p=${encodeURIComponent(r.path)}" data-ph="${esc((r.name || '?')[0].toUpperCase())}">` : `<span class="ph">${esc((r.name || '?')[0].toUpperCase())}</span>`}<div><b>${esc(r.descr || r.name)}</b><span title="${esc(r.command)}">${esc(r.path || r.command)}</span></div></div></td>
       ${shown('startup', 'publisher') ? `<td>${esc(r.publisher || '—')}</td>` : ''}
       <td><div class="su-status"><label class="switch" title="${r.enabled ? t('su.enabled') : t('su.disabled')}"><input type="checkbox" data-su="${esc(r.id)}" ${r.enabled ? 'checked' : ''} ${r.needsAdmin && !state.init.isAdmin ? 'disabled' : ''}><i></i></label><span class="muted">${r.enabled ? t('su.enabled') : t('su.disabled')}</span></div></td>
       ${shown('startup', 'source') ? `<td class="muted">${esc(t(`su.src.${r.source}`))}</td>` : ''}
@@ -1799,8 +1824,10 @@ function renderServices() {
   const rows = state.svRows || [];
   $$('#svFilter button').forEach((b) => b.classList.toggle('active', b.dataset.v === state.svFilter));
   $('#svCount').innerHTML = t('sv.count', { n: N(rows.length), r: N(rows.filter((r) => r.status === 'running').length) });
-  $('#svAdmin').innerHTML = state.init.isAdmin ? '' : `<div class="note warn" style="display:flex;justify-content:space-between;align-items:center;gap:10px">${t('sv.adminTip')}<button class="btn" id="svAdminBtn">${t('set.restartAdmin')}</button></div>`;
-  $('#svAdminBtn')?.addEventListener('click', () => call('restartAsAdmin'));
+  $('#svAdmin').innerHTML = state.init.isAdmin ? '' : `<div class="note">${t('sv.adminTip')}</div>`;
+  // What ResourceLens does not offer for a service, and why (the app decides; the page only shows it).
+  const locked = (why) => `<span class="sv-locked" title="${esc(t(`sv.no.${why}`))}">${LOCK_SVG}${esc(t('sv.locked'))}</span>`;
+  const svBtn = (r, a) => `<button class="mini-btn" data-sv="${a}" data-n="${esc(r.name)}" data-d="${esc(r.display)}">${t(`sv.${a}`)}</button>`;
   const q = $('#svSearch').value.trim().toLowerCase();
   const list = rows.filter((r) => (state.svFilter === 'all' || (state.svFilter === 'running' ? r.status === 'running' : r.status !== 'running'))
     && (!q || r.name.toLowerCase().includes(q) || r.display.toLowerCase().includes(q) || (r.descr || '').toLowerCase().includes(q)));
@@ -1814,8 +1841,8 @@ function renderServices() {
       <td><span class="st-badge" style="--sc:${stColor[r.status] || 'var(--muted)'}">${esc(t(`sv.st.${r.status}`))}</span></td>
       ${shown('services', 'startType') ? `<td class="muted">${esc(t(`sv.t.${r.startType}`))}</td>` : ''}
       <td><div class="row-btns">
-        ${r.status === 'running' ? `<button class="mini-btn" data-sv="stop" data-n="${esc(r.name)}" data-d="${esc(r.display)}">${t('sv.stop')}</button><button class="mini-btn" data-sv="restart" data-n="${esc(r.name)}" data-d="${esc(r.display)}">${t('sv.restart')}</button>`
-          : r.startType !== 'disabled' ? `<button class="mini-btn" data-sv="start" data-n="${esc(r.name)}" data-d="${esc(r.display)}">${t('sv.start')}</button>` : ''}
+        ${r.status === 'running' ? (r.canStop ? svBtn(r, 'stop') + (r.canStart ? svBtn(r, 'restart') : '') : locked(r.noStop))
+          : r.status === 'stopped' ? (r.canStart ? svBtn(r, 'start') : r.noStart === 'disabled' ? '' : locked(r.noStart)) : ''}
       </div></td>
     </tr>`).join('')}</tbody></table>`;
   $('#svTable').scrollTop = scroll;
@@ -1823,12 +1850,16 @@ function renderServices() {
     const a = b.dataset.sv;
     const ok = await confirmDialog(t('sv.confirm', { a: t(`sv.${a}`), n: b.dataset.d }), b.dataset.n, t(`sv.${a}`), a !== 'start');
     if (!ok) return;
-    b.disabled = true;
+    $$('#svTable [data-sv]').forEach((x) => { x.disabled = true; }); // one request (and one Windows prompt) at a time
     const res = await call('serviceControl', { name: b.dataset.n, action: a });
-    if (res.ok) toast(t('pa.done')); else toast(res.detail ? `${t(`pa.err.${res.error}`)} (${res.detail})` : t(`pa.err.${res.error}`), 5000);
+    if (res.ok) toast(t('pa.done'));
+    else if (res.error === 'uac-cancelled') toast(t('pa.err.uac-cancelled'));
+    else if (res.error === 'protected') toast(t(`sv.no.${res.detail || 'protected'}`), 6000);
+    else toast(res.error === 'failed' && res.detail ? `${t('pa.err.failed')} (${res.detail})` : t(`pa.err.${res.error}`), 6000);
     await loadServices();
   }));
 }
+const LOCK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
 
 /* ================= Settings ================= */
 const sw = (key, disabled) => `<label class="switch"><input type="checkbox" data-k="${key}" ${state.draft[key] ? 'checked' : ''} ${disabled ? 'disabled' : ''}><i></i></label>`;
@@ -1863,13 +1894,15 @@ function renderSettings() {
     ${row(t('set.net'), t('set.netHint'), sw('trackNetwork'))}
     ${row(t('set.gpu'), t('set.gpuHint'), sw('trackGpu'))}
     ${row(t('set.sensors'), t('set.sensorsHint'), sw('trackSensors'))}
+    ${settingsSlot('sensors')}
     ${row(t('set.procs'), t('set.procsHint'), sw('trackProcesses'))}
     ${row(t('set.procNet'), t('set.procNetHint'), sw('perProcessNetwork', !d.trackNetwork || !d.trackProcesses))}
-    ${row(t('set.titles'), t('set.titlesHint'), sw('recordWindowTitles'))}
     ${row(t('set.topN'), t('set.topNHint'), slider('topProcesses', 5, 100, 5))}
     ${row(t('set.topInst'), t('set.topInstHint'), slider('topInstances', 5, 100, 5))}
     ${!init.isAdmin && d.perProcessNetwork && d.trackNetwork ? `<div class="note warn">${t('set.netAdminNote')}</div>` : ''}
   </div>
+
+  ${settingsSlot('cards')}
 
   <div class="card set-card">
     <h3>${t('set.export')}</h3><div class="desc">${t('set.exportDesc')}</div>
@@ -1905,6 +1938,7 @@ function renderSettings() {
     <h3>${t('set.startup')}</h3><div class="desc">${t('set.startupDesc')}</div>
     ${row(t('set.autostart'), t('set.autostartHint'), sw('autostart'))}
     ${row(t('set.elevated'), t('set.elevatedHint'), sw('autostartElevated', !d.autostart))}
+    <div class="note warn">${t('set.elevatedWarn')}</div>
     <div class="note">${t('set.moveHint')}<div class="path" style="margin-top:4px">${esc(init.exePath)}</div></div>
   </div>
 
@@ -1959,6 +1993,7 @@ function renderSettings() {
       <button class="btn" id="bOpen">${t('set.openFolder')}</button>
       <button class="btn danger" id="bClear">${t('set.clear')}</button>
     </div>
+    ${settingsSlot('data')}
   </div>
 
   <div class="card set-card">
@@ -2039,6 +2074,7 @@ function renderSettings() {
   });
   $('#bAdmin')?.addEventListener('click', () => call('restartAsAdmin'));
   $('#bExit').addEventListener('click', () => call('exitApp'));
+  for (const bind of SETTINGS_BINDERS) try { bind(host, d); } catch (e) { console.error(e); }
 }
 // Resolves the export period at click time; "all" re-reads the oldest stored sample, which retention may have moved.
 async function exportRangeNow() {
@@ -2087,9 +2123,10 @@ async function saveSettings(next) {
   state.draft = null;
   if (themeChanged) applyTheme();
   if (langChanged || themeChanged) { applyI18n(); disposeCharts(); buildKpis(); renderSideMeta(); fillBootPicker(); buildSpanSeg(); }
-  $('#recText').textContent = t('rec', { s: fmtInterval(state.settings.intervalSeconds) });
+  renderRec();
   applyVisibility();
   if (res.autostartError === 'uac-cancelled') toast(t('set.uacCancelled'), 4000);
+  else if (res.autostartError === 'other-user') toast(t('pa.err.other-user'), 6000);
   else if (res.autostartError) toast(t('set.taskFailed'), 4000);
   else toast(t('set.saved'));
   showPage(state.page);
@@ -2138,7 +2175,8 @@ async function main() {
   buildKpis();
   fillBootPicker();
   renderSideMeta();
-  $('#recText').textContent = t('rec', { s: fmtInterval(state.settings.intervalSeconds) });
+  for (const f of ON_INIT) try { f(init); } catch (e) { console.error(e); }
+  renderRec();
 
   // Seed sparklines with the last 15 minutes of history.
   try {

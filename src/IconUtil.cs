@@ -7,10 +7,21 @@ internal static class IconUtil
 {
     static readonly Dictionary<string, byte[]?> Cache = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>32×32 PNG of a file's icon (exe, lnk, …), or null.</summary>
+    /// <summary>
+    /// A plain path on a drive ("C:\…"). The paths the dashboard hands back (icon of a startup entry, "open file
+    /// location") are checked with this first: a share ("\\server\…"), a device or extended path ("\\?\…", "\\.\…")
+    /// or anything relative is never touched — merely looking at a share would connect to it.
+    /// </summary>
+    public static bool IsLocalFile([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? path) =>
+        path is { Length: >= 4 and <= 1024 } && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] == '\\'
+        && path.IndexOfAny(BadPathChars) < 0 && path.IndexOf(':', 2) < 0 && !path.Any(char.IsControl);
+
+    static readonly char[] BadPathChars = { '"', '<', '>', '|', '*', '?', '/' };
+
+    /// <summary>32×32 PNG of a local file's icon (exe, lnk, …), or null.</summary>
     public static byte[]? Png(string? path)
     {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+        if (!IsLocalFile(path) || !File.Exists(path)) return null;
         lock (Cache)
         {
             if (Cache.TryGetValue(path, out var cached)) return cached;

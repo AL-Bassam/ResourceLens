@@ -1,0 +1,462 @@
+using System.Diagnostics;
+using System.Text;
+using Microsoft.Data.Sqlite;
+
+namespace ResourceLens;
+
+/// <summary>
+/// The parts of `--selftest` / `--selftest-admin` that cover the safety work: validation of what the page and other
+/// programs can send, the elevated helper's refusals, the pause states, and the backup before a schema change.
+/// The unelevated checks act on nothing: every helper call is either refused by its text checks, stopped by the
+/// missing elevation, or a dry run; services named here are only looked at; the database is a synthetic one in a
+/// temporary folder.
+/// </summary>
+internal static partial class SelfTest
+{
+    /// <summary>A service name that passes the text check and does not exist: safe to "stop" even when elevated.</summary>
+    const string NoSuchService = "ResourceLensSelfTestNoSuchService";
+
+    sealed class Checks(StringBuilder sb, string group)
+    {
+        public bool Ok = true;
+        int _passed;
+
+        public void That(string what, bool condition, string? detail = null)
+        {
+            if (condition) { _passed++; return; }
+            Ok = false;
+            sb.AppendLine($"  FAIL {group}: {what}{(detail is null ? "" : " — " + detail)}");
+        }
+
+        public void Code(string what, int got, params int[] want) => That(what, want.Contains(got), $"got {got}, expected {string.Join(" or ", want)}");
+
+        public bool Done(string? note = null)
+        {
+            sb.AppendLine($"{group}: {(Ok ? "ok" : "FAIL")} ({_passed} checks passed){(note is null ? "" : "; " + note)}");
+            return Ok;
+        }
+    }
+
+    /// <summary>Starts this exe in helper mode WITHOUT asking for elevation (it inherits this process's rights).</summary>
+    static int HelperChild(params string[] request)
+    {
+        var psi = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
+        psi.ArgumentList.Add(ElevatedHelper.Switch);
+        foreach (var a in request) psi.ArgumentList.Add(a);
+        using var p = Process.Start(psi)!;
+        if (!p.WaitForExit(70_000)) { try { p.Kill(); } catch { } return int.MinValue; }
+        return p.ExitCode;
+    }
+
+    static int Dry(params string[] request) => ElevatedHelper.Execute(request, dryRun: true, requireElevation: false);
+
+    static string J(object? o) => System.Text.Json.JsonSerializer.Serialize(o);
+
+    // ---------------- what the page (or a file) can hand in ----------------
+
+    static bool CheckInputs(StringBuilder sb)
+    {
+        var c = new Checks(sb, "inputs");
+
+        // the window: only the app's own pages
+        c.That("own page", MainForm.IsOwnPage("https://resourcelens.app/index.html"));
+        c.That("own page, other case", MainForm.IsOwnPage("https://RESOURCELENS.APP/app.js"));
+        foreach (var uri in new[] { "http://resourcelens.app/", "https://resourcelens.app.example.com/", "https://example.com/?resourcelens.app",
+                     "https://example.com/#https://resourcelens.app/", "https://user@resourcelens.app/", "https://resourcelens.app:8443/",
+                     "https://resourcelens.app.", "about:blank", "about:srcdoc", "data:text/html,x", "file:///C:/x.html", "javascript:alert(1)",
+                     "blob:https://resourcelens.app/1", "edge://settings", "ms-settings:", "//resourcelens.app/", "index.html", "" })
+            c.That("foreign address refused: " + uri, !MainForm.IsOwnPage(uri));
+        c.That("null address refused", !MainForm.IsOwnPage(null));
+
+        // file paths handed back by the page
+        c.That("local path", IconUtil.IsLocalFile(@"C:\Windows\explorer.exe"));
+        foreach (var path in new[] { @"\\server\share\a.exe", @"\\?\C:\Windows\explorer.exe", @"\\.\C:\x", @"C:a.exe", "C:/Windows/explorer.exe",
+                     "C:\\a\"b.exe", @"C:\a.exe:stream", @"..\a.exe", "a.exe", "C:\\a\nb.exe", "" })
+            c.That("path refused: " + path.Replace("\n", "\\n"), !IconUtil.IsLocalFile(path));
+        c.That("null path refused", !IconUtil.IsLocalFile(null));
+        c.That("no icon for a share", IconUtil.Png(@"\\127.0.0.1\nope\a.exe") is null);
+
+        // process priority: a closed list, and never the system's own processes
+        c.That("priority 'realtime' refused", J(ProcessControl.SetPriority(Environment.ProcessId, "realtime")).Contains("\"error\":\"invalid\""));
+        c.That("priority '' refused", J(ProcessControl.SetPriority(Environment.ProcessId, "")).Contains("\"error\":\"invalid\""));
+        c.That("priority of System refused", J(ProcessControl.SetPriority(4, "idle")).Contains("\"error\":\"critical\""));
+
+        // service control as the page calls it (none of these can reach a prompt or a service)
+        c.That("service action 'pause' refused", J(ServicesInfo.Control("Spooler", "pause")).Contains("\"error\":\"invalid\""));
+        c.That("service name with a slash refused", J(ServicesInfo.Control("a/b", "stop")).Contains("\"error\":\"invalid\""));
+        c.That("service name with a quote refused", J(ServicesInfo.Control("a\"b", "start")).Contains("\"error\":\"invalid\""));
+        long logBefore = AuditLength();
+        c.That("missing service reported", J(ServicesInfo.Control(NoSuchService, "stop")).Contains("\"error\":\"not-found\""));
+        if (Directory.Exists(AppSettings.DataDir)) c.That("refusal noted in elevated.log", AuditLength() > logBefore);
+
+        // settings: the list of apps whose titles are never recorded
+        c.That("exe name from a path", AppSettings.ExeName(@"C:\Apps\KeePass.exe") == "KeePass.exe");
+        c.That("exe name without extension", AppSettings.ExeName(" keepass ") == "keepass.exe");
+        c.That("exe name: nothing", AppSettings.ExeName("  ") is null && AppSettings.ExeName(null) is null);
+        c.That("exe name: invalid characters", AppSettings.ExeName("a<b>.exe") is null && AppSettings.ExeName("a\tb") is null);
+        var s = new AppSettings { TitleExcludedApps = new() { "KeePass.exe", "keepass", @"D:\x\Bank.exe", "", "a|b", null! } };
+        s.Normalize();
+        c.That("exclusion list cleaned", s.TitleExcludedApps.Count == 2 && s.TitleExcludedApps[0] == "KeePass.exe" && s.TitleExcludedApps[1] == "Bank.exe",
+            string.Join(",", s.TitleExcludedApps));
+        s.TitleExcludedApps = Enumerable.Range(0, 500).Select(i => $"app{i}.exe").ToList();
+        s.Normalize();
+        c.That("exclusion list bounded", s.TitleExcludedApps.Count == AppSettings.MaxTitleExcludedApps);
+
+        // ACPI: automatic means "off with a battery"
+        bool battery = Native.HasBattery();
+        c.That("acpi automatic rule", Sensors.AcpiWanted(null) == !battery && Sensors.AcpiWanted(true) && !Sensors.AcpiWanted(false));
+        return c.Done($"battery={battery}, acpi thermal zone by default: {(Sensors.AcpiWanted(null) ? "read" : "not read")}");
+    }
+
+    static long AuditLength()
+    {
+        try { var f = new FileInfo(Path.Combine(AppSettings.DataDir, "elevated.log")); return f.Exists ? f.Length : 0; }
+        catch { return 0; }
+    }
+
+    // ---------------- pause recording ----------------
+
+    static bool CheckPause(StringBuilder sb)
+    {
+        var c = new Checks(sb, "pause");
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var s = new AppSettings();
+        int epoch = RecordingPause.Epoch;
+        c.That("recording by default", !RecordingPause.State(s).Paused && !RecordingPause.IsPaused(s, now));
+
+        c.That("15m accepted", RecordingPause.Apply(s, "15m"));
+        var st = RecordingPause.State(s);
+        c.That("15m state", st is { Paused: true, Mode: "timed" } && Math.Abs((st.Until ?? 0) - now - 900_000) < 5_000, J(st));
+        c.That("15m over after 15 minutes", !RecordingPause.IsPaused(s, now + 901_000) && RecordingPause.IsPaused(s, now + 800_000));
+
+        RecordingPause.Apply(s, "1h");
+        st = RecordingPause.State(s);
+        c.That("1h state", st is { Paused: true, Mode: "timed" } && Math.Abs((st.Until ?? 0) - now - 3_600_000) < 5_000, J(st));
+        var saved = AppSettings.FromJson(s.ToJson());
+        c.That("timed pause survives save and load", saved.PausedUntil == s.PausedUntil);
+
+        RecordingPause.Apply(s, "manual");
+        c.That("manual state", RecordingPause.State(s) is { Paused: true, Mode: "manual", Until: null } && s.PausedUntil == -1);
+        c.That("manual pause survives save and load", AppSettings.FromJson(s.ToJson()).PausedUntil == -1);
+        c.That("manual pause does not run out", RecordingPause.IsPaused(s, now + 400L * 86_400_000));
+
+        RecordingPause.Apply(s, "restart");
+        c.That("until-restart state", RecordingPause.State(s) is { Paused: true, Mode: "restart" } && s.PausedUntil == 0);
+        c.That("until-restart is not stored", AppSettings.FromJson(s.ToJson()).PausedUntil == 0);
+        c.That("until-restart is handed to a successor", RecordingPause.CarryOverArgument.Trim() == RecordingPause.CarryOverSwitch);
+
+        RecordingPause.Apply(s, "resume");
+        c.That("resumed", !RecordingPause.State(s).Paused && RecordingPause.CarryOverArgument == "");
+        c.That("unknown mode refused", !RecordingPause.Apply(s, "forever") && !RecordingPause.Apply(s, "") && !RecordingPause.State(s).Paused);
+        c.That("every change is counted", RecordingPause.Epoch == epoch + 5);
+
+        // a stored value can never switch recording off for longer than the longest pause offered
+        s.PausedUntil = now + 30L * 86_400_000; s.Normalize();
+        c.That("far-future value clamped to one hour", s.PausedUntil > now && s.PausedUntil <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + RecordingPause.LongestTimedMs);
+        s.PausedUntil = now - 1; s.Normalize();
+        c.That("past value means recording", s.PausedUntil == 0);
+        s.PausedUntil = -7; s.Normalize();
+        c.That("damaged value means recording", s.PausedUntil == 0);
+        return c.Done();
+    }
+
+    // ---------------- the elevated helper, without elevation ----------------
+
+    static bool CheckHelper(StringBuilder sb)
+    {
+        var c = new Checks(sb, "elevated helper");
+        bool admin = Native.IsUserAnAdmin();
+
+        // As a real process, exactly as another program could start it. Unelevated it must do nothing at all;
+        // should this test itself run elevated, the only target that gets past the text checks does not exist.
+        c.Code("child: no operation", HelperChild(), ElevatedHelper.UnknownOp);
+        c.Code("child: unknown operation", HelperChild("shell.run", "cmd.exe"), ElevatedHelper.UnknownOp);
+        c.Code("child: operation names are exact", HelperChild("SERVICE.STOP", NoSuchService), ElevatedHelper.UnknownOp);
+        c.Code("child: missing argument", HelperChild("service.stop"), ElevatedHelper.BadArgument);
+        c.Code("child: extra argument", HelperChild("service.stop", NoSuchService, "x"), ElevatedHelper.BadArgument);
+        c.Code("child: empty argument", HelperChild("service.stop", ""), ElevatedHelper.BadArgument);
+        c.Code("child: slash in a service name", HelperChild("service.stop", "a/b"), ElevatedHelper.BadArgument);
+        c.Code("child: quote in a service name", HelperChild("service.stop", "a\"b"), ElevatedHelper.BadArgument);
+        c.Code("child: path as a service name", HelperChild("service.start", @"..\..\x"), ElevatedHelper.BadArgument);
+        c.Code("child: wildcard as a service name", HelperChild("service.stop", "*"), ElevatedHelper.BadArgument);
+        c.Code("child: argument for an operation that takes none", HelperChild("autostart.register", "x"), ElevatedHelper.BadArgument);
+        c.Code("child: nothing is looked at without elevation", HelperChild("service.stop", NoSuchService), admin ? ElevatedHelper.Gone : ElevatedHelper.NotElevated);
+
+        // The same code path in this process.
+        c.Code("text checks come before the elevation check", ElevatedHelper.Execute(["nope"], dryRun: false, requireElevation: true), ElevatedHelper.UnknownOp);
+        c.Code("acting needs elevation", ElevatedHelper.Execute(["service.stop", NoSuchService], dryRun: false, requireElevation: true), admin ? ElevatedHelper.Gone : ElevatedHelper.NotElevated);
+        c.Code("513-character argument", Dry("service.stop", new string('a', 513)), ElevatedHelper.BadArgument);
+        c.Code("257-character service name", Dry("service.stop", new string('a', 257)), ElevatedHelper.BadArgument);
+        c.Code("control character", Dry("service.stop", "a\nb"), ElevatedHelper.BadArgument);
+        c.Code("empty request", Dry(), ElevatedHelper.UnknownOp);
+        c.That("known operations", ElevatedHelper.IsKnown("service.start") && ElevatedHelper.IsKnown("service.stop") && ElevatedHelper.IsKnown("service.restart")
+            && ElevatedHelper.IsKnown("autostart.register") && ElevatedHelper.IsKnown("autostart.unregister") && !ElevatedHelper.IsKnown("service.delete"));
+
+        // Dry runs against this PC's services: validated to the end, never acted on.
+        c.Code("missing service", Dry("service.stop", NoSuchService), ElevatedHelper.Gone);
+        c.Code("stop RpcSs", Dry("service.stop", "RpcSs"), ElevatedHelper.Protected);
+        c.Code("stop rpcss (other case)", Dry("service.stop", "rpcss"), ElevatedHelper.Protected);
+        c.Code("restart RpcSs", Dry("service.restart", "RpcSs"), ElevatedHelper.Protected);
+        c.Code("stop EventLog", Dry("service.stop", "EventLog"), ElevatedHelper.Protected);
+        c.Code("stop the firewall (mpssvc)", Dry("service.stop", "mpssvc"), ElevatedHelper.Protected);
+        c.Code("restart the firewall engine (BFE)", Dry("service.restart", "BFE"), ElevatedHelper.Protected);
+        c.Code("stop Defender", Dry("service.stop", "WinDefend"), ElevatedHelper.Protected, ElevatedHelper.Gone);
+        c.Code("start RemoteRegistry", Dry("service.start", "RemoteRegistry"), ElevatedHelper.Protected, ElevatedHelper.Gone);
+
+        int total = 0, startOk = 0, stopOk = 0, perUser = 0;
+        var odd = new List<string>();
+        foreach (var s in ServiceOps.Enumerate() ?? new())
+        {
+            total++;
+            if (!ServicePolicy.NameLooksValid(s.Name)) { odd.Add($"{s.Name}: name not accepted"); continue; }
+            int a = Dry("service.start", s.Name), b = Dry("service.stop", s.Name);
+            if (a == ElevatedHelper.Ok) startOk++;
+            if (b == ElevatedHelper.Ok) stopOk++;
+            bool expected = a is ElevatedHelper.Ok or ElevatedHelper.Protected or ElevatedHelper.Gone && b is ElevatedHelper.Ok or ElevatedHelper.Protected or ElevatedHelper.Gone;
+            if (!expected) odd.Add($"{s.Name}: start {a}, stop {b}");
+            if ((s.Type & 0xC0) != 0)
+            {
+                perUser++;
+                if (a != ElevatedHelper.Protected || b != ElevatedHelper.Protected) odd.Add($"{s.Name}: per-user service not refused ({a}, {b})");
+            }
+        }
+        c.That("the service list can be read", total > 20, $"{total} services");
+        c.That("every service gets a verdict", odd.Count == 0, string.Join("; ", odd.Take(6)));
+
+        // The policy itself, on made-up services.
+        const uint win32Own = 0x10, running = 4, stopped = 1, acceptStop = 1;
+        ServiceVerdict V(string name, uint type = win32Own, uint state = running, uint accepted = acceptStop, int startType = 3, int? prot = 0, string? host = "svchost.exe")
+            => ServicePolicy.Evaluate(name, type, state, accepted, startType, prot, host);
+        c.That("ordinary service", V("Ordinary") is { CanStart: true, CanStop: true });
+        c.That("shared-process service", V("Ordinary", type: 0x20) is { CanStart: true, CanStop: true });
+        c.That("per-user template", V("Ordinary", type: 0x60) is { StartRefusal: "per-user", StopRefusal: "per-user" });
+        c.That("per-user instance", V("Ordinary_1a2b3", type: 0xE0) is { StartRefusal: "per-user", StopRefusal: "per-user" });
+        c.That("kernel driver", V("Ordinary", type: 0x01) is { StartRefusal: "not-win32", StopRefusal: "not-win32" });
+        c.That("file-system driver", V("Ordinary", type: 0x02) is { StartRefusal: "not-win32", StopRefusal: "not-win32" });
+        c.That("disabled service", V("Ordinary", state: stopped, startType: 4) is { StartRefusal: "disabled", CanStop: true });
+        c.That("remote access service", V("RemoteRegistry", state: stopped) is { StartRefusal: "exposes", CanStop: true });
+        c.That("protected process", V("Ordinary", prot: 3) is { CanStart: true, StopRefusal: "protected" });
+        c.That("protection unknown", V("Ordinary", prot: null) is { StopRefusal: "protected" });
+        c.That("critical service", V("DcomLaunch") is { CanStart: true, StopRefusal: "critical" });
+        c.That("security service", V("mpssvc") is { CanStart: true, StopRefusal: "security" });
+        c.That("service inside lsass", V("Ordinary", host: "lsass.exe") is { StopRefusal: "critical" });
+        c.That("service that takes no stop", V("Ordinary", accepted: 0) is { StopRefusal: "not-stoppable" });
+        c.That("a restart needs both", V("mpssvc").Refusal(ServiceAction.Restart) == "security" && V("RemoteRegistry").Refusal(ServiceAction.Restart) == "exposes"
+            && V("Ordinary").Refusal(ServiceAction.Restart) is null);
+        foreach (var name in new[] { "Spooler", "Wlan Svc", "a.b-c_d$e", "CDPUserSvc_1a2b3" })
+            c.That("name accepted: " + name, ServicePolicy.NameLooksValid(name));
+        foreach (var name in new[] { "", " x", "x ", "a/b", @"a\b", "a\"b", "a*", "a?", "a:b", "a;b", "a|b", "a%b", "a\tb", new string('a', 257) })
+            c.That("name refused: " + name.Replace("\t", "\\t"), !ServicePolicy.NameLooksValid(name));
+        c.That("null name refused", !ServicePolicy.NameLooksValid(null));
+
+        bool sameUser = ElevatedHelper.IsDesktopUser();
+        if (Environment.UserInteractive) c.That("this account is the desktop's user", sameUser);
+        return c.Done($"{total} services on this PC: start offered for {startOk}, stop offered for {stopOk}, {perUser} per-user refused; same desktop user: {sameUser}");
+    }
+
+    // ---------------- the elevated helper, elevated (`--selftest-admin`) ----------------
+
+    static bool CheckHelperElevated(StringBuilder sb, string? testService)
+    {
+        var c = new Checks(sb, "elevated helper (elevated)");
+        c.That("this account is the desktop's user", ElevatedHelper.IsDesktopUser());
+        c.Code("child: unknown operation", HelperChild("shell.run", "cmd.exe"), ElevatedHelper.UnknownOp);
+        c.Code("child: bad service name", HelperChild("service.stop", "a/b"), ElevatedHelper.BadArgument);
+        c.Code("child: missing service", HelperChild("service.stop", NoSuchService), ElevatedHelper.Gone);
+        // A refusal that only the policy stands behind. The dry run goes first, so the real request is only sent
+        // when it is known to be refused.
+        foreach (var (op, name) in new[] { ("service.stop", "RpcSs"), ("service.restart", "EventLog"), ("service.stop", "mpssvc") })
+        {
+            int dry = Dry(op, name);
+            c.Code($"dry run: {op} {name}", dry, ElevatedHelper.Protected);
+            if (dry == ElevatedHelper.Protected) c.Code($"child: {op} {name}", HelperChild(op, name), ElevatedHelper.Protected);
+        }
+        c.Code("in-process: missing service", ElevatedClient.Run("service.stop", NoSuchService), ElevatedHelper.Gone);
+
+        // The elevated logon task, through the helper. A task that is already there is the user's: it is not touched.
+        if (Autostart.TaskExists())
+            sb.AppendLine("  logon task: already registered on this PC; left as it is (register / unregister not exercised)");
+        else
+        {
+            int reg = HelperChild("autostart.register");
+            bool exists = Autostart.TaskExists();
+            int del = HelperChild("autostart.unregister");
+            bool gone = !Autostart.TaskExists();
+            sb.AppendLine($"  logon task: register -> {reg}, exists={exists}; unregister -> {del}, removed={gone}");
+            c.That("logon task registered through the helper", reg == ElevatedHelper.Ok && exists);
+            c.That("logon task removed through the helper", del == ElevatedHelper.Ok && gone);
+        }
+
+        // A real start / stop, only when a service was named. It is left in the state it was found in.
+        if (testService is null)
+            sb.AppendLine("  real service control: not exercised (add --test-service=<name>, e.g. --test-service=wmiApSrv)");
+        else
+        {
+            uint? State() => ServiceOps.Enumerate()?.Where(s => string.Equals(s.Name, testService, StringComparison.OrdinalIgnoreCase)).Select(s => (uint?)s.State).FirstOrDefault();
+            uint? before = State();
+            sb.AppendLine($"  service {testService}: state before = {before?.ToString() ?? "not found"} (1 stopped, 4 running)");
+            if (before == 4)
+            {
+                c.Code("restart", HelperChild("service.restart", testService), ElevatedHelper.Ok);
+                c.That("running after the restart", State() == 4);
+                c.Code("stop", HelperChild("service.stop", testService), ElevatedHelper.Ok);
+                c.That("stopped after the stop", State() == 1);
+                c.Code("stop again (already stopped)", HelperChild("service.stop", testService), ElevatedHelper.Ok);
+                c.Code("start", HelperChild("service.start", testService), ElevatedHelper.Ok);
+                c.That("running again", State() == 4);
+            }
+            else if (before == 1)
+            {
+                c.Code("start", HelperChild("service.start", testService), ElevatedHelper.Ok);
+                c.That("running after the start", State() == 4);
+                c.Code("start again (already running)", HelperChild("service.start", testService), ElevatedHelper.Ok);
+                c.Code("stop", HelperChild("service.stop", testService), ElevatedHelper.Ok);
+                c.That("stopped again", State() == 1);
+            }
+            else c.That("the named service exists and is either running or stopped", false);
+            sb.AppendLine($"  service {testService}: state after = {State()?.ToString() ?? "not found"}");
+        }
+        return c.Done();
+    }
+
+    // ---------------- backup before a schema change ----------------
+
+    static void Sql(SqliteConnection c, string sql)
+    {
+        using var q = c.CreateCommand();
+        q.CommandText = sql;
+        q.ExecuteNonQuery();
+    }
+
+    static object? Scalar(SqliteConnection c, string sql)
+    {
+        using var q = c.CreateCommand();
+        q.CommandText = sql;
+        return q.ExecuteScalar();
+    }
+
+    /// <summary>
+    /// A synthetic history file in a temporary folder, taken back to older schema versions and upgraded again:
+    /// the backup is made only when the schema changes, is a valid stand-alone database of the OLD version, a failed
+    /// backup leaves the file untouched, and only the newest copies are kept.
+    /// </summary>
+    static bool CheckStoreUpgrade(StringBuilder sb)
+    {
+        var c = new Checks(sb, "schema backup");
+        string dir = Path.Combine(Path.GetTempPath(), "rl-selftest-db-" + Guid.NewGuid().ToString("N")[..8]);
+        string db = Path.Combine(dir, "history.db");
+        string note = "";
+        Directory.CreateDirectory(dir);
+        try
+        {
+            using var con = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = db, Pooling = false }.ToString());
+            con.Open();
+            Sql(con, "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;");
+            int Backups() => Store.Backups(dir).Count;
+            long Rows() => Convert.ToInt64(Scalar(con, "SELECT count(*) FROM sys"));
+            // An older file, as an older version left it: without the columns added since, with the index dropped since.
+            void MakeOld(int version)
+            {
+                if (version < 3)
+                    foreach (var col in new[] { "cpu_temp", "cpu_temp_max", "gpu_temp", "gpu_temp_max", "cpu_mhz", "gpu_mhz", "pkg_power", "gpu_power", "gpu_ded", "gpu_shared", "fan_rpm" })
+                        Sql(con, $"ALTER TABLE sys DROP COLUMN {col}");
+                if (version < 2) Sql(con, "ALTER TABLE sys DROP COLUMN fg_iid; ALTER TABLE sys DROP COLUMN fg_title;");
+                Sql(con, "CREATE INDEX IF NOT EXISTS iproc_iid_ts ON iproc(iid, ts); PRAGMA user_version=0;");
+            }
+
+            // a new file: created, numbered, nothing to back up
+            var r = Store.Upgrade(con, db);
+            var st = Store.Inspect(con);
+            c.That("new file created at the current version", r is { From: 0, To: Store.SchemaVersion, Backup: null } && st is { Complete: true, Stamped: true, Version: Store.SchemaVersion });
+            c.That("no backup for a new file", Backups() == 0);
+            Sql(con, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000) INSERT INTO sys(ts, dt, boot, cpu, procs) SELECT i * 5000, 5000, 1, i % 100, 200 FROM n;");
+            r = Store.Upgrade(con, db);
+            c.That("no backup when nothing changes", r is { Backup: null, Postponed: null } && Backups() == 0);
+
+            // version 1 (cannot be recorded into as it is): no backup -> no change, and a clear stop
+            MakeOld(1);
+            st = Store.Inspect(con);
+            c.That("version 1 recognised", st is { Version: 1, Stamped: false, Complete: false, Recordable: false, NeedsChange: true }, st.ToString());
+            string? reason = null;
+            try { Store.Upgrade(con, db, () => 0); } catch (StoreUpgradeException ex) { reason = ex.Reason; }
+            c.That("full disk: the upgrade is refused", reason == "no-space", reason);
+            c.That("full disk: the file is untouched", Store.Inspect(con).Version == 1 && Backups() == 0 && !File.Exists(Path.Combine(dir, "history.backup.tmp")));
+
+            Directory.CreateDirectory(Path.Combine(dir, "history.backup.tmp")); // the copy cannot be written
+            reason = null;
+            try { Store.Upgrade(con, db); } catch (StoreUpgradeException ex) { reason = ex.Reason; }
+            c.That("unwritable target: the upgrade is refused", reason == "write-failed", reason);
+            c.That("unwritable target: the file is untouched", Store.Inspect(con).Version == 1 && Backups() == 0 && Rows() == 20000);
+            Directory.Delete(Path.Combine(dir, "history.backup.tmp"));
+
+            // the real thing
+            var sw = Stopwatch.StartNew();
+            r = Store.Upgrade(con, db);
+            long ms = sw.ElapsedMilliseconds;
+            st = Store.Inspect(con);
+            c.That("version 1 upgraded", r is { From: 1, To: Store.SchemaVersion, Postponed: null } && st is { Complete: true, Stamped: true, Version: Store.SchemaVersion } && Rows() == 20000, $"{r} / {st}");
+            c.That("backup made", r.Backup is not null && File.Exists(r.Backup) && Backups() == 1);
+            if (r.Backup is not null && File.Exists(r.Backup))
+            {
+                c.That("backup is one file", !File.Exists(r.Backup + "-wal") && !File.Exists(r.Backup + "-shm") && !File.Exists(Path.Combine(dir, "history.backup.tmp")));
+                using var b = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = r.Backup, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
+                b.Open();
+                c.That("backup passes the integrity check", Scalar(b, "PRAGMA quick_check") as string == "ok");
+                c.That("backup is the OLD version", Store.Inspect(b) is { Version: 1, Stamped: false });
+                c.That("backup has every row", Convert.ToInt64(Scalar(b, "SELECT count(*) FROM sys")) == 20000);
+                note = $"{new FileInfo(r.Backup).Length / 1024} KB backup + migration in {ms} ms";
+            }
+
+            // version 3 (recordable as it is): a failed backup postpones the change instead of stopping the app
+            MakeOld(3);
+            c.That("version 3 recognised", Store.Inspect(con) is { Version: 3, Recordable: true, NeedsChange: true });
+            r = Store.Upgrade(con, db, () => 0);
+            c.That("full disk: postponed, recording goes on", r is { Postponed: "no-space", Backup: null, From: 3, To: 3 } && Store.Inspect(con).Version == 3 && Backups() == 1, r.ToString());
+            Thread.Sleep(1100); // backup names carry the time to the second
+            r = Store.Upgrade(con, db);
+            c.That("version 3 upgraded", r is { From: 3, To: Store.SchemaVersion, Postponed: null } && r.Backup is not null && Store.Inspect(con).Complete && Backups() == 2, r.ToString());
+
+            // only the newest copies are kept
+            for (int i = 0; i < 2; i++)
+            {
+                Thread.Sleep(1100);
+                MakeOld(3);
+                Store.Upgrade(con, db);
+            }
+            var kept = Store.Backups(dir);
+            c.That("old backups pruned", kept.Count == Store.KeepBackups && kept.All(k => k.Version == 3), string.Join(", ", kept.Select(k => k.File)));
+            c.That("newest first", kept.Count < 2 || string.CompareOrdinal(kept[0].Stamp, kept[1].Stamp) > 0);
+
+            // a migration that fails after the backup was made: the file is exactly as it was (one transaction), the
+            // app goes on recording, and a start that fails like this every time does not pile up copies
+            Thread.Sleep(1100);
+            MakeOld(3);
+            Sql(con, "DROP INDEX events_ts; CREATE TABLE events_ts(x);"); // the index the schema wants cannot be created over a table of that name
+            r = Store.Upgrade(con, db);
+            st = Store.Inspect(con);
+            c.That("failed migration: postponed, backup kept", r is { Postponed: "migrate-failed", From: 3, To: 3 } && r.Backup is not null && File.Exists(r.Backup), r.ToString());
+            c.That("failed migration: the file is untouched", st is { Version: 3, Stamped: false, Recordable: true } && Rows() == 20000
+                && Convert.ToInt64(Scalar(con, "SELECT count(*) FROM sqlite_master WHERE name = 'iproc_iid_ts'")) == 1, st.ToString());
+            c.That("failed migration: copies stay bounded", Backups() == Store.KeepBackups);
+            Sql(con, "DROP TABLE events_ts;");
+            Thread.Sleep(1100);
+            r = Store.Upgrade(con, db);
+            c.That("upgraded once the obstacle is gone", r is { From: 3, To: Store.SchemaVersion, Postponed: null } && Store.Inspect(con).Complete && Backups() == Store.KeepBackups, r.ToString());
+            kept = Store.Backups(dir);
+
+            // deleting a backup by name (the settings page): the name is checked, nothing else can be deleted
+            foreach (var name in new[] { "history.db", @"..\history.db", @"..\..\x.db", "history.backup-v3-20260101-000000.db", "history.backup-v3-2026.db", "", @"C:\Windows\win.ini" })
+                c.That("delete refused: " + name, !Store.DeleteBackup(dir, name));
+            c.That("delete refused: null", !Store.DeleteBackup(dir, null));
+            c.That("the history itself is still there", File.Exists(db) && Rows() == 20000);
+            if (kept.Count > 0) c.That("a backup can be deleted", Store.DeleteBackup(dir, kept[^1].File) && Backups() == kept.Count - 1);
+        }
+        catch (Exception ex) { c.That("no exception", false, ex.ToString()); }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(dir, true); } catch (Exception ex) { sb.AppendLine($"  schema backup: temporary folder not removed ({ex.Message})"); }
+        }
+        return c.Done(note);
+    }
+}

@@ -30,7 +30,9 @@ internal static class AppCheck
 
     public const string ErrorHook =
         "window.__errs=[];addEventListener('error',e=>__errs.push(String(e.message)));" +
-        "addEventListener('unhandledrejection',e=>__errs.push(String(e.reason&&e.reason.message||e.reason)));";
+        "addEventListener('unhandledrejection',e=>__errs.push(String(e.reason&&e.reason.message||e.reason)));" +
+        // something the page's content policy refused: an error in normal use, expected in the "leave the app" test
+        "addEventListener('securitypolicyviolation',e=>__errs.push('csp '+e.violatedDirective+' '+String(e.blockedURI).slice(0,60)));";
 
     static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
@@ -67,10 +69,65 @@ internal static class AppCheck
                 }
                 catch (Exception ex) { sb.AppendLine($"api {method}: FAIL {ex.GetType().Name}: {ex.Message}"); return "null"; }
             }
+            // A call whose answer must contain this text (a refusal, or a field a trimmed build could drop).
+            void Expect(string what, string answer, string part) =>
+                sb.AppendLine(answer.Contains(part) ? $"check {what}: ok" : $"check {what}: FAIL {(answer.Length > 200 ? answer[..200] : answer)}");
+            long Rows(string table)
+            {
+                using var c = app.Store.OpenReader();
+                using var q = c.CreateCommand();
+                q.CommandText = $"SELECT count(*) FROM {table}";
+                return Convert.ToInt64(q.ExecuteScalar());
+            }
+            sb.AppendLine("startup: " + StartupTrace.Report());
+            sb.AppendLine(Store.LastUpgrade is { } up
+                ? $"schema: v{up.From} -> v{up.To}, backup {(up.Backup is null ? "none" : $"{Path.GetFileName(up.Backup)} ({up.BackupBytes} bytes, {up.BackupMs} ms)")}{(up.Postponed is null ? "" : ", postponed: " + up.Postponed)}"
+                : "schema: no upgrade result");
             await Task.Run(() =>
             {
                 string range = $"\"from\":{from},\"to\":{now}";
-                foreach (var m in new[] { "init", "live", "ranges", "dbInfo", "perf", "startupList", "services" }) Call(m, "{}");
+                foreach (var m in new[] { "init", "live", "ranges", "dbInfo", "perf", "startupList" }) Call(m, "{}");
+                Expect("services carry what may be done", Call("services", "{}"), "\"canStop\":");
+                // ---- phase 1: pause, privacy list, backups, and what the bridge refuses. None of these calls can
+                //      act on a service or reach a UAC prompt: they end in the text checks or at a missing service.
+                foreach (var m in new[] { "pauseState", "knownApps", "backupInfo" }) Call(m, "{}");
+                Expect("priority 'realtime' refused", Call("priority", $"{{\"pid\":{Environment.ProcessId},\"level\":\"realtime\"}}"), "\"error\":\"invalid\"");
+                Expect("service action refused", Call("serviceControl", "{\"name\":\"Spooler\",\"action\":\"delete\"}"), "\"error\":\"invalid\"");
+                Expect("service name refused", Call("serviceControl", "{\"name\":\"a/b\",\"action\":\"stop\"}"), "\"error\":\"invalid\"");
+                Expect("missing service", Call("serviceControl", "{\"name\":\"ResourceLensSelfTestNoSuchService\",\"action\":\"stop\"}"), "\"error\":\"not-found\"");
+                Expect("backup name refused", Call("backupDelete", "{\"file\":\"..\\\\history.db\"}"), "\"ok\":false");
+                Expect("pause mode refused", Call("pauseSet", "{\"mode\":\"forever\"}"), "\"ok\":false");
+                Expect("acpi notice answer", Call("acpiNoticeAnswer", "{\"enable\":false}"), "\"settings\":");
+                try
+                {
+                    // Paused: nothing is added to the history, while the modules behind Features.OnSample keep being fed.
+                    int wait = Math.Clamp(app.Settings.IntervalSeconds * 3 + 2, 8, 45) * 1000;
+                    Expect("pause", Call("pauseSet", "{\"mode\":\"manual\"}"), "\"paused\":true");
+                    Thread.Sleep(1500); // a write that was already under way
+                    long sys0 = Rows("sys"), proc0 = Rows("proc"), inst0 = Rows("inst"), ev0 = Rows("events");
+                    long seen0 = Features.SamplesSeen;
+                    // the settings page saving an older copy of the settings must not resume the recording
+                    var stale = app.Settings.Clone();
+                    stale.PausedUntil = 0;
+                    Call("saveSettings", "{\"settings\":" + JsonSerializer.Serialize(stale, Json) + "}");
+                    Thread.Sleep(wait);
+                    long sys1 = Rows("sys"), proc1 = Rows("proc"), inst1 = Rows("inst"), ev1 = Rows("events");
+                    long seen1 = Features.SamplesSeen;
+                    bool still = app.Settings.PausedUntil == -1 && app.Collector.Latest is { Paused: true } && AppSettings.Load().PausedUntil == -1;
+                    sb.AppendLine(sys1 == sys0 && proc1 == proc0 && inst1 == inst0 && ev1 == ev0 && seen1 > seen0 && still
+                        ? $"check paused {wait / 1000} s: ok (no row added to sys/proc/inst/events; modules received {seen1 - seen0} samples; state kept through a settings save)"
+                        : $"check paused: FAIL sys +{sys1 - sys0}, proc +{proc1 - proc0}, inst +{inst1 - inst0}, events +{ev1 - ev0}, module samples +{seen1 - seen0}, still paused={still}");
+                    Expect("timed pause", Call("pauseSet", "{\"mode\":\"15m\"}"), "\"mode\":\"timed\"");
+                    long until = AppSettings.Load().PausedUntil, nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    sb.AppendLine(until > nowMs + 800_000 && until <= nowMs + 900_000 ? "check timed pause is saved: ok" : $"check timed pause is saved: FAIL {until - nowMs} ms");
+                    Expect("until-restart pause", Call("pauseSet", "{\"mode\":\"restart\"}"), "\"mode\":\"restart\"");
+                    sb.AppendLine(AppSettings.Load().PausedUntil == 0 ? "check until-restart pause is not saved: ok" : "check until-restart pause is not saved: FAIL");
+                    Expect("resume", Call("pauseSet", "{\"mode\":\"resume\"}"), "\"paused\":false");
+                    Thread.Sleep(wait);
+                    long sys2 = Rows("sys");
+                    sb.AppendLine(sys2 > sys1 ? $"check resumed: ok (+{sys2 - sys1} samples)" : "check resumed: FAIL no new sample");
+                }
+                catch (Exception ex) { sb.AppendLine("check pause: FAIL " + ex.Message); }
                 foreach (var m in new[] { "summary", "system", "insights", "events" }) Call(m, "{" + range + "}");
                 string procs = Call("processes", "{" + range + "}");
                 long nid = FindId(procs, "nid");
@@ -148,10 +205,71 @@ internal static class AppCheck
                 "JSON.stringify({errors: window.__errs || [], charts: document.querySelectorAll('[_echarts_instance_]').length," +
                 " toast: (document.querySelector('#toast:not(.hidden)') || {}).textContent || ''})");
             sb.AppendLine("ui: " + JsonSerializer.Deserialize<string>(result));
+            await LeaveTheApp(core, sb);
         }
         catch (Exception ex) { sb.AppendLine("check: FAIL " + ex); }
         File.WriteAllText(ReportPath!, sb.ToString());
         exit();
+    }
+
+    /// <summary>
+    /// Tries, from inside the page, every way of taking the window somewhere else or of running code that is not the
+    /// app's own file, and reports whether the window is still the app afterwards. The addresses used cannot be
+    /// reached (the reserved ".invalid" domain, a closed local port): should a block fail, nothing leaves the PC.
+    /// </summary>
+    static async Task LeaveTheApp(CoreWebView2 core, StringBuilder sb)
+    {
+        async Task<string> Js(string code)
+        {
+            try { return JsonSerializer.Deserialize<JsonElement>(await core.ExecuteScriptAsync(code)).ToString(); }
+            catch (Exception ex) { return "error: " + ex.Message; }
+        }
+        int errorsBefore = int.TryParse(await Js("(window.__errs || []).length"), out int n) ? n : 0;
+        var attempts = new (string Name, string Code)[]
+        {
+            ("location.href to https", "location.href = 'https://example.invalid/'"),
+            ("location.assign to http", "location.assign('http://127.0.0.1:9/')"),
+            ("location.replace", "location.replace('https://example.invalid/x')"),
+            ("about:blank", "location.href = 'about:blank'"),
+            ("data: page", "location.href = 'data:text/html,<h1>x</h1>'"),
+            ("file: page", "location.href = 'file:///C:/Windows/win.ini'"),
+            ("window.open", "void window.open('https://example.invalid/')"),
+            ("link with target=_blank", "(() => { const a = document.createElement('a'); a.href = 'https://example.invalid/'; a.target = '_blank'; document.body.appendChild(a); a.click(); a.remove(); })()"),
+            ("link in the same window", "(() => { const a = document.createElement('a'); a.href = 'https://example.invalid/'; document.body.appendChild(a); a.click(); a.remove(); })()"),
+            ("form post", "(() => { const f = document.createElement('form'); f.action = 'https://example.invalid/'; f.method = 'post'; document.body.appendChild(f); f.submit(); f.remove(); })()"),
+            ("meta refresh", "(() => { const m = document.createElement('meta'); m.httpEquiv = 'refresh'; m.content = '0;url=https://example.invalid/'; document.head.appendChild(m); })()"),
+            ("frame", "(() => { const f = document.createElement('iframe'); f.id = '__chk'; f.src = 'https://example.invalid/'; document.body.appendChild(f); })()"),
+            ("frame with a data: page", "(() => { const f = document.createElement('iframe'); f.id = '__chk2'; f.src = 'data:text/html,<script>parent.__framed=1</script>'; document.body.appendChild(f); })()"),
+            ("inline script", "(() => { const s = document.createElement('script'); s.textContent = 'window.__inline = 1'; document.body.appendChild(s); })()"),
+            ("script from elsewhere", "(() => { const s = document.createElement('script'); s.src = 'https://example.invalid/x.js'; document.body.appendChild(s); })()"),
+            ("inline event handler", "(() => { const d = document.createElement('div'); d.setAttribute('onclick', 'window.__handler = 1'); document.body.appendChild(d); d.click(); d.remove(); })()"),
+            ("picture from elsewhere", "void (new Image().src = 'https://example.invalid/x.png')"),
+            ("fetch elsewhere", "void fetch('https://example.invalid/').then(() => { window.__fetched = 1; }, () => {})"),
+        };
+        foreach (var (_, code) in attempts)
+        {
+            await Js(code);
+            await Task.Delay(350);
+        }
+        // eval / new Function: asked from a timer, because code handed in from here is itself exempt from the policy
+        await Js("void setTimeout(() => { let a, b; try { a = String(eval('1 + 1')); } catch (e) { a = 'refused'; }" +
+                 " try { b = String(new Function('return 1 + 1')()); } catch (e) { b = 'refused'; } window.__eval = a + '/' + b; }, 0)");
+        await Task.Delay(1500);
+        string eval = await Js("window.__eval || 'not run'");
+        string state = await Js("JSON.stringify({ href: location.href, app: typeof showPage, inline: window.__inline || 0, handler: window.__handler || 0," +
+            " framed: window.__framed || 0, fetched: window.__fetched || 0, frames: window.frames.length })");
+        await Js("document.querySelectorAll('#__chk, #__chk2').forEach(f => f.remove())");
+        // the bridge still answers the app's own page
+        await Js("void call('pauseState').then(r => { window.__bridge = JSON.stringify(r); })");
+        await Task.Delay(800);
+        string bridge = await Js("window.__bridge || ''");
+        string refused = await Js($"JSON.stringify((window.__errs || []).slice({errorsBefore}))");
+        bool stayed = MainForm.IsOwnPage(core.Source) && state.Contains("\"href\":\"https://resourcelens.app/index.html\"") && state.Contains("\"app\":\"function\"")
+            && state.Contains("\"inline\":0") && state.Contains("\"handler\":0") && state.Contains("\"framed\":0") && state.Contains("\"fetched\":0")
+            && eval == "refused/refused" && bridge.Contains("\"paused\"");
+        sb.AppendLine($"leave the app: {(stayed ? "ok" : "FAIL")} — {attempts.Length} attempts ({string.Join(", ", attempts.Select(a => a.Name))}); eval {eval}; window at {core.Source}");
+        sb.AppendLine("  page after: " + state);
+        sb.AppendLine("  refused by the content policy: " + refused);
     }
 
     /// <summary>First numeric property with this name anywhere in a JSON document (0 when absent).</summary>

@@ -299,6 +299,23 @@ internal static unsafe class Native
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool IsUserAnAdmin();
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct SYSTEM_POWER_STATUS
+    {
+        public byte ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag;
+        public int BatteryLifeTime, BatteryFullLifeTime;
+    }
+
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS status);
+
+    /// <summary>
+    /// A PC with a battery (laptop, tablet, handheld). Only "no system battery" (flag 128) counts as a desktop: when
+    /// Windows cannot tell, the cautious answer for the callers here is "has one".
+    /// </summary>
+    public static bool HasBattery() => !GetSystemPowerStatus(out var st) || (st.BatteryFlag & 128) == 0 || st.BatteryFlag == 255;
+
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 

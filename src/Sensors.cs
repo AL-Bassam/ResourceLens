@@ -69,8 +69,18 @@ internal sealed unsafe class Sensors : IDisposable
 
     public string Sources { get; }
 
-    public Sensors()
+    /// <summary>The ACPI thermal zone counter is being read (the setting, resolved).</summary>
+    public bool Acpi { get; }
+
+    /// <summary>
+    /// The ACPI setting resolved: an explicit choice stands; "automatic" (null) means off on a PC with a battery —
+    /// every read of the zone runs firmware code through the embedded controller there — and on otherwise.
+    /// </summary>
+    public static bool AcpiWanted(bool? setting) => setting ?? !Native.HasBattery();
+
+    public Sensors(bool acpi)
     {
+        Acpi = acpi;
         var src = new List<string>();
 #if DEBUG
         // Simulates other hardware: "basic" = no vendor libraries (a typical Intel/NVIDIA PC), "none" = no sensors (a VM).
@@ -85,11 +95,12 @@ internal sealed unsafe class Sensors : IDisposable
         {
             Add(@"\Processor Information(_Total)\Processor Frequency", out _freq);
             Add(@"\Processor Information(_Total)\% Processor Performance", out _perf);
-            Add(@"\Thermal Zone Information(*)\High Precision Temperature", out _tz);
+            // Optional (Settings > ACPI temperature): not even added to the query when off, so it is never collected.
+            if (acpi) Add(@"\Thermal Zone Information(*)\High Precision Temperature", out _tz);
             Add(@"\GPU Adapter Memory(*)\Dedicated Usage", out _gpuDed);
             Add(@"\GPU Adapter Memory(*)\Shared Usage", out _gpuShared);
             Native.PdhCollectQueryData(_query);
-            src.Add("pdh");
+            src.Add(acpi && _tz != IntPtr.Zero ? "pdh, acpi" : "pdh");
         }
         SensorHub.Step = "setup: amd-adl";
         try { _adl = vendor ? Adl.TryCreate() : null; if (_adl is not null) src.Add("amd-adl"); } catch (Exception ex) { Log.Write("adl", ex); }
@@ -441,7 +452,8 @@ internal sealed unsafe class Sensors : IDisposable
 
         public static Adl? TryCreate()
         {
-            if (!NativeLibrary.TryLoad("atiadlxx.dll", out var lib)) return null;
+            // The driver installs it in System32; never look next to the exe (a folder the user can write to).
+            if (!NativeLibrary.TryLoad("atiadlxx.dll", typeof(Sensors).Assembly, DllImportSearchPath.System32, out var lib)) return null;
             var a = new Adl { _lib = lib };
             try
             {

@@ -75,6 +75,8 @@ public sealed class LiveSnapshot
     public int HandleCount { get; set; }
     public bool PerProcessNetwork { get; set; }
     public string? NetworkNote { get; set; }
+    /// <summary>The user paused recording: this snapshot is shown live but was not written to the history.</summary>
+    public bool Paused { get; set; }
     public LiveForeground? Foreground { get; set; }
     /// <summary>ResourceLens' own footprint (so the user can see it stays light).</summary>
     public double SelfCpu { get; set; }
@@ -179,8 +181,14 @@ public sealed class Collector : IDisposable
     {
         Stage("boot time");
         BootTime = ResolveBootTime();
+        StartupTrace.Mark("rec: boot time");
         using var scanner = new ProcessScanner();
         bool primed = false;
+        int traced = 0;
+        // Recording pause: a sample is stored only when no part of its interval was paused — not the one in which the
+        // pause began or ended, and not one the user paused and resumed within.
+        int pauseEpoch = RecordingPause.Epoch;
+        bool wasPaused = RecordingPause.IsPaused(_settings(), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
 
         while (!_stop)
         {
@@ -190,10 +198,18 @@ public sealed class Collector : IDisposable
                 if (_resetCaches) { _resetCaches = false; _inst.Clear(); }
                 Stage("sources");
                 EnsureSources(s);
+                if (traced == 0) StartupTrace.Mark("rec: sources");
                 long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 long dt = now - _lastTick;
                 bool gap = !primed || dt <= 0 || dt > Math.Max(3 * s.IntervalSeconds * 1000L, 15_000);
-                Sample(s, scanner, now, primed && !gap ? dt : 0);
+                int epoch = RecordingPause.Epoch;
+                bool paused = RecordingPause.IsPaused(s, now);
+                bool record = !paused && !wasPaused && epoch == pauseEpoch;
+                if (!paused && _pausedNids.Count > 0) _pausedNids.Clear();
+                wasPaused = paused;
+                pauseEpoch = epoch;
+                Sample(s, scanner, now, primed && !gap ? dt : 0, record, paused);
+                if (traced < 2) StartupTrace.Mark(traced++ == 0 ? "rec: primed" : "rec: first stored sample");
                 _lastTick = now;
                 primed = true;
 
@@ -203,7 +219,8 @@ public sealed class Collector : IDisposable
                     Stage("maintenance");
                     try
                     {
-                        _store.TouchInstances(_inst.Values.Where(i => i.Iid > 0).Select(i => i.Iid).ToList(), now);
+                        // Paused: no "still running" marks either. Retention and the health check go on as usual.
+                        if (!paused) _store.TouchInstances(_inst.Values.Where(i => i.Iid > 0).Select(i => i.Iid).ToList(), now);
                         _store.Maintain(s.RetentionDays, s.FullResolutionDays);
                         Features.OnMaintain(now - s.RetentionDays * 86_400_000L);
                         Stage("health check");
@@ -229,7 +246,7 @@ public sealed class Collector : IDisposable
 
     void EnsureSources(AppSettings s)
     {
-        SensorHub.Enabled = s.TrackSensors;
+        SensorHub.Configure(s.TrackSensors, Sensors.AcpiWanted(s.AcpiThermal));
 
         var want = (s.TrackDisk, s.TrackGpu, s.TrackNetwork);
         if (_pdh is null || want != _pdhFor)
@@ -313,9 +330,32 @@ public sealed class Collector : IDisposable
 
     static long FileTimeToUnixMs(long ft) => ft <= 0 ? 0 : (ft - 116444736000000000L) / 10_000;
 
-    void Sample(AppSettings s, ProcessScanner scanner, long now, long dt)
+    // While recording is paused: application ids for the live view without adding anything to the history. Known
+    // applications keep their id; one never recorded before gets a negative stand-in for the length of the pause.
+    readonly Dictionary<string, long> _pausedNids = new(StringComparer.OrdinalIgnoreCase);
+    long _nextStandInNid = -1;
+
+    // Applications whose window titles are never read (settings), as a set; rebuilt when the settings object changes.
+    HashSet<string> _titleExcluded = new(StringComparer.OrdinalIgnoreCase);
+    AppSettings? _titleExcludedFor;
+
+    HashSet<string> TitleExcluded(AppSettings s)
     {
-        bool store = dt > 0;
+        if (!ReferenceEquals(s, _titleExcludedFor))
+        {
+            _titleExcluded = new HashSet<string>(s.TitleExcludedApps, StringComparer.OrdinalIgnoreCase);
+            _titleExcludedFor = s;
+        }
+        return _titleExcluded;
+    }
+
+    /// <param name="dt">Milliseconds since the previous sample; 0 = this one only primes the deltas.</param>
+    /// <param name="record">Write this sample to the history (false while paused, and for the samples bordering a pause).</param>
+    /// <param name="paused">The user has paused recording right now (shown in the live view).</param>
+    void Sample(AppSettings s, ProcessScanner scanner, long now, long dt, bool record, bool paused)
+    {
+        bool store = dt > 0;       // deltas are valid: build the live view, run the modules and the alerts
+        record &= store;           // … and, unless paused, write it
         double dtSec = dt / 1000.0;
 
         // ---- system CPU ----
@@ -391,10 +431,23 @@ public sealed class Collector : IDisposable
         var aggs = byName.Values.ToList();
         foreach (var a in aggs)
         {
-            a.Nid = _store.GetNameId(a.Name, out bool isNew);
-            if (isNew) _unresolved.Add(a.Name);
+            if (record)
+            {
+                a.Nid = _store.GetNameId(a.Name, out bool isNew);
+                if (isNew) _unresolved.Add(a.Name);
+            }
+            else
+            {
+                // Not recording: look the application up, never add it.
+                if (!_pausedNids.TryGetValue(a.Name, out long nid))
+                {
+                    nid = _store.FindNameId(a.Name);
+                    _pausedNids[a.Name] = nid = nid != 0 ? nid : _nextStandInNid--;
+                }
+                a.Nid = nid;
+            }
         }
-        if (_unresolved.Count > 0)
+        if (record && _unresolved.Count > 0)
         {
             int budget = 25;
             foreach (var a in aggs.Where(a => _unresolved.Contains(a.Name)).OrderByDescending(a => a.Mem).ToList())
@@ -419,6 +472,7 @@ public sealed class Collector : IDisposable
                 var info = ProcessDetails.Describe(p.Name, cmd, svc);
                 st = new InstState { Nid = p.App.Nid, Role = info.Role, Detail = info.Detail, Cmd = info.CommandLine, CreatedMs = FileTimeToUnixMs(p.Create) };
             }
+            else if (st.Iid == 0) st.Nid = p.App.Nid; // first seen while paused under a stand-in id: take the real one
             p.Inst = st;
             liveInst[key] = st;
         }
@@ -444,6 +498,7 @@ public sealed class Collector : IDisposable
         Stage("foreground");
         LiveForeground? fg = null;
         long? fgIid = null, fgTitle = null;
+        var noTitles = TitleExcluded(s);
         try
         {
             IntPtr hwnd = Native.GetForegroundWindow();
@@ -452,13 +507,15 @@ public sealed class Collector : IDisposable
                 var fp = procs.FirstOrDefault(x => x.Pid == fpid);
                 if (fp is not null)
                 {
-                    string? title = s.RecordWindowTitles ? Native.GetWindowTitle(hwnd) : null;
-                    fgIid = EnsureIid(fp);
-                    if (!string.IsNullOrWhiteSpace(title))
+                    // The title is not even read when titles are off, for an application on the exclusion list, or
+                    // while recording is paused: what is never read cannot be stored, shown or exported.
+                    string? title = record && s.RecordWindowTitles && !noTitles.Contains(fp.Name) ? Native.GetWindowTitle(hwnd) : null;
+                    if (record) fgIid = EnsureIid(fp);
+                    if (!string.IsNullOrWhiteSpace(title) && fgIid is { } iid)
                     {
                         title = title.Length > 250 ? title[..250] : title;
                         fgTitle = _store.GetStringId(title);
-                        if (fp.Inst!.LastTitle != title) { fp.Inst.LastTitle = title; _store.SetInstanceTitle(fgIid.Value, title); }
+                        if (fp.Inst!.LastTitle != title) { fp.Inst.LastTitle = title; _store.SetInstanceTitle(iid, title); }
                     }
                     fg = new LiveForeground { Nid = fp.App.Nid, Name = fp.Name, Pid = fp.Pid, Role = fp.Inst!.Role, Detail = fp.Inst.Detail, Title = title };
                 }
@@ -483,6 +540,7 @@ public sealed class Collector : IDisposable
             ProcessCount = procs.Count, ThreadCount = threadCount, HandleCount = handleCount,
             PerProcessNetwork = perProcNet,
             NetworkNote = NetworkStatus,
+            Paused = paused,
             Foreground = fg,
             SelfCpu = self is null ? 0 : Math.Round(self.Cpu, 3),
             SelfMem = self?.Mem ?? 0,
@@ -498,7 +556,7 @@ public sealed class Collector : IDisposable
                 Handles = a.Handles, Threads = a.Threads,
                 Instances = detail ? a.Members.OrderByDescending(m => m.Mem).Select(m => new LiveInstance
                 {
-                    Pid = m.Pid, Role = m.Inst!.Role, Detail = m.Inst.Detail, Title = m.Inst.LastTitle,
+                    Pid = m.Pid, Role = m.Inst!.Role, Detail = m.Inst.Detail, Title = noTitles.Contains(a.Name) ? null : m.Inst.LastTitle,
                     Cpu = Math.Round(m.Cpu, 2), Gpu = m.HasGpu ? Math.Round(m.Gpu, 1) : null, Mem = m.Mem,
                     IoR = m.IoR / dtSec, IoW = m.IoW / dtSec,
                     NetRx = perProcNet ? m.NetRx / dtSec : null, NetTx = perProcNet ? m.NetTx / dtSec : null,
@@ -508,7 +566,29 @@ public sealed class Collector : IDisposable
         };
         Latest = live;
 
-        // ---- persist ----
+        if (record) Persist(s, live, sens, aggs, procs, now, dt, fgIid, fgTitle, perProcNet, EnsureIid);
+
+        if (Features.Any)
+        {
+            Stage("features");
+            var fprocs = new List<FeatureProc>(procs.Count);
+            foreach (var p in procs)
+                fprocs.Add(new FeatureProc(p.Pid, p.Create, p.Name, p.Cpu, p.Mem, p.Priority, p.ParentPid, p.NetRx, p.NetTx));
+            // Also while paused: process rules and alerts act on the sample; "Recording" tells modules not to write it.
+            Features.OnSample(new FeatureSample(now, dt, cpu, memUsed, memTotal, fg?.Pid ?? 0, fprocs, perProcNet, record));
+        }
+
+        Stage("alerts");
+        CheckAlerts(s, live, procs, now, record);
+        try { Updated?.Invoke(live); } catch (Exception ex) { Log.Write("updated", ex); }
+    }
+
+    /// <summary>Writes one sample to the history: system totals plus the top applications and processes.</summary>
+    void Persist(AppSettings s, LiveSnapshot live, SensorReading? sens, List<Agg> aggs, List<P> procs, long now, long dt,
+        long? fgIid, long? fgTitle, bool perProcNet, Func<P, long> EnsureIid)
+    {
+        double dtSec = dt / 1000.0;
+        long memUsed = live.MemUsed, memTotal = live.MemTotal, commitUsed = live.CommitUsed, commitLimit = live.CommitLimit;
         var sys = new SysSample
         {
             Ts = now, Dt = dt, Boot = BootTime, Procs = procs.Count,
@@ -556,19 +636,6 @@ public sealed class Collector : IDisposable
         }
         Stage("insert");
         _store.Insert(sys, appRows, instRows);
-
-        if (Features.Any)
-        {
-            Stage("features");
-            var fprocs = new List<FeatureProc>(procs.Count);
-            foreach (var p in procs)
-                fprocs.Add(new FeatureProc(p.Pid, p.Create, p.Name, p.Cpu, p.Mem, p.Priority, p.ParentPid, p.NetRx, p.NetTx));
-            Features.OnSample(new FeatureSample(now, dt, cpu, memUsed, memTotal, fg?.Pid ?? 0, fprocs, perProcNet));
-        }
-
-        Stage("alerts");
-        CheckAlerts(s, live, procs, now);
-        try { Updated?.Invoke(live); } catch (Exception ex) { Log.Write("updated", ex); }
     }
 
     /// <summary>Union of the top consumers by each tracked metric.</summary>
@@ -590,7 +657,8 @@ public sealed class Collector : IDisposable
 
     static readonly JsonSerializerOptions EventJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
-    void CheckAlerts(AppSettings s, LiveSnapshot live, List<P> procs, long now)
+    /// <param name="record">False while recording is paused: the balloon still shows, the event is not written.</param>
+    void CheckAlerts(AppSettings s, LiveSnapshot live, List<P> procs, long now, bool record)
     {
         if (!s.AlertsEnabled) { _memHighSince = _cpuHighSince = null; return; }
         var nowDt = DateTime.UtcNow;
@@ -609,7 +677,7 @@ public sealed class Collector : IDisposable
             {
                 _memAlerted = true;
                 var top = procs.OrderByDescending(p => p.Mem).ToList();
-                try { _store.InsertEvent(now, "mem", Math.Round(memPct, 1), JsonSerializer.Serialize(Top(top), EventJson)); } catch (Exception ex) { Log.Write("event", ex); }
+                if (record) try { _store.InsertEvent(now,"mem", Math.Round(memPct, 1), JsonSerializer.Serialize(Top(top), EventJson)); } catch (Exception ex) { Log.Write("event", ex); }
                 Alert?.Invoke($"RAM {memPct:0}%", string.Join("\n", live.Processes.Take(3).Select(p => $"{p.Name}  {p.Mem / 1048576.0:0} MB")));
             }
         }
@@ -622,7 +690,7 @@ public sealed class Collector : IDisposable
             {
                 _cpuAlerted = true;
                 var top = procs.OrderByDescending(p => p.Cpu).ToList();
-                try { _store.InsertEvent(now, "cpu", Math.Round(c, 1), JsonSerializer.Serialize(Top(top), EventJson)); } catch (Exception ex) { Log.Write("event", ex); }
+                if (record) try { _store.InsertEvent(now,"cpu", Math.Round(c, 1), JsonSerializer.Serialize(Top(top), EventJson)); } catch (Exception ex) { Log.Write("event", ex); }
                 Alert?.Invoke($"CPU {c:0}%", string.Join("\n", top.Take(3).Select(p => $"{p.Name}  {p.Cpu:0}%")));
             }
         }
@@ -636,7 +704,7 @@ public sealed class Collector : IDisposable
             {
                 _tempAlerted = true;
                 var top = procs.OrderByDescending(p => p.Cpu + p.Gpu).ToList();
-                try { _store.InsertEvent(now, "temp", Math.Round(temp, 1), JsonSerializer.Serialize(Top(top), EventJson)); } catch (Exception ex) { Log.Write("event", ex); }
+                if (record) try { _store.InsertEvent(now,"temp", Math.Round(temp, 1), JsonSerializer.Serialize(Top(top), EventJson)); } catch (Exception ex) { Log.Write("event", ex); }
                 Alert?.Invoke($"{temp:0}°C", string.Join("\n", top.Take(3).Select(p => $"{p.Name}  CPU {p.Cpu:0}%  GPU {p.Gpu:0}%")));
             }
         }

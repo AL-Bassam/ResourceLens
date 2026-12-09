@@ -8,7 +8,7 @@ namespace ResourceLens;
 internal static class ModCountersInit
 {
     [ModuleInitializer]
-    internal static void Init() => Features.Register(new CountersFeature());
+    internal static void Init() => Features.Register(() => new CountersFeature());
 }
 
 /// <summary>A counter path as the user added it: localized (from the browser) or English (presets).</summary>
@@ -123,9 +123,9 @@ internal sealed class CountersFeature : IFeature
         lock (_recGate)
         {
             if (_rec is null) return; // nothing recorded: zero cost
-            rows = _rec.Collect();
+            rows = _rec.Collect();    // also while paused, so the first value after resuming is not a rate over the whole pause
         }
-        if (rows.Count == 0) return;
+        if (rows.Count == 0 || !s.Recording) return;
         _host.Db.Write((c, tx) =>
         {
             using var cmd = c.CreateCommand();

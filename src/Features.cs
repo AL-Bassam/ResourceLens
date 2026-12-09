@@ -6,14 +6,18 @@ namespace ResourceLens;
 /// <summary>One process as the add-on modules see it at a sample (Cpu in % of the whole machine, Net* in bytes this interval).</summary>
 public sealed record FeatureProc(uint Pid, long Created, string Name, double Cpu, long Mem, int Priority, uint ParentPid, long NetRx, long NetTx);
 
-/// <summary>What the collector hands every add-on module after each stored sample.</summary>
+/// <summary>
+/// What the collector hands every add-on module after each sample. <paramref name="Recording"/> is false while the
+/// user has paused recording: act on the sample (rules, alerts, live views) but write nothing of it to a history.
+/// </summary>
 public sealed record FeatureSample(long Ts, long Dt, double? Cpu, long MemUsed, long MemTotal, uint ForegroundPid,
-    IReadOnlyList<FeatureProc> Procs, bool PerProcessNetwork);
+    IReadOnlyList<FeatureProc> Procs, bool PerProcessNetwork, bool Recording = true);
 
 /// <summary>
 /// An add-on module (network guard, process rules, performance counters). Registered from a [ModuleInitializer] in its
-/// own file, so modules never reference each other. OnSample runs on the collector thread after every stored sample and
-/// must stay cheap (the whole app aims at ~0.03% CPU in the background).
+/// own file, so modules never reference each other. OnSample runs on the collector thread after every sample — also
+/// while recording is paused, see <see cref="FeatureSample.Recording"/> — and must stay cheap (the whole app aims at
+/// ~0.03% CPU in the background).
 /// </summary>
 internal interface IFeature : IDisposable
 {
@@ -190,24 +194,37 @@ internal sealed class FeatureDb : IDisposable
 /// <summary>Registry of add-on modules; every call is isolated so one failing module never stops recording.</summary>
 internal static class Features
 {
+    static readonly List<Func<IFeature>> _registered = new();
     static readonly List<IFeature> _all = new();
     static FeatureHost? _host;
+    static long _samples;
 
     public static IReadOnlyList<IFeature> All => _all;
     public static bool Any => _all.Count > 0;
 
-    /// <summary>Called from each module's [ModuleInitializer].</summary>
-    public static void Register(IFeature f) { lock (_all) _all.Add(f); }
+    /// <summary>Samples handed to the modules so far (the release check uses it to see them run while paused).</summary>
+    public static long SamplesSeen => Interlocked.Read(ref _samples);
+
+    /// <summary>
+    /// Called from each module's [ModuleInitializer]. Module initializers run in every mode of the exe, so only the
+    /// factory is kept here: the module itself is created by <see cref="Start"/>, i.e. never in the elevated helper
+    /// or the command-line tools.
+    /// </summary>
+    public static void Register(Func<IFeature> create) { lock (_registered) _registered.Add(create); }
 
     public static void Start(FeatureHost host)
     {
         _host = host;
+        lock (_registered)
+            foreach (var create in _registered)
+                try { _all.Add(create()); } catch (Exception ex) { Log.Write("feature: create", ex); }
         foreach (var f in _all)
             try { f.Start(host); } catch (Exception ex) { Log.Write($"feature {f.Id}: start", ex); }
     }
 
     public static void OnSample(FeatureSample s)
     {
+        Interlocked.Increment(ref _samples);
         foreach (var f in _all)
             try { f.OnSample(s); } catch (Exception ex) { Log.Write($"feature {f.Id}: sample", ex); }
     }

@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="network.css">
 <link rel="stylesheet" href="rules.css">
 <link rel="stylesheet" href="counters.css">
+<link rel="stylesheet" href="safety.css">
 </head>
 <body>
 <div class="app">
@@ -33,7 +34,7 @@
       <button class="nav-item" data-page="settings"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span data-i18n="nav.settings"></span></button>
     </nav>
     <div class="side-foot">
-      <div class="rec"><span class="dot"></span><span id="recText"></span></div>
+      <div class="rec" id="recBox"><span class="dot"></span><span id="recText"></span><button class="rec-btn" id="btnPause"></button></div>
       <div class="self" id="selfMeter"></div>
       <div class="side-meta" id="sideMeta"></div>
     </div>
@@ -46,6 +47,7 @@
         <div class="subtitle" id="pageSub"></div>
       </div>
       <div class="top-actions">
+        <button class="pause-badge hidden" id="pauseBadge"></button>
         <button class="btn back-btn hidden" id="btnBack"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="range.back"></span></button>
         <div class="range" id="rangeBar">
           <button data-range="boot" data-i18n="range.boot"></button>
@@ -186,6 +188,7 @@
 <script src="i18n.js"></script>
 <script src="i18n-v3.js"></script>
 <script src="app.js"></script>
+<script src="safety.js"></script>
 <script src="network.js"></script>
 <script src="rules.js"></script>
 <script src="counters.js"></script>

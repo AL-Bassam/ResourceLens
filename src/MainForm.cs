@@ -86,18 +86,49 @@ internal sealed class MainForm : Form
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.IsZoomControlEnabled = false;
         core.Settings.AreBrowserAcceleratorKeysEnabled = Debugger.IsAttached;
+        // The page is the app's own and needs none of the browser's conveniences.
+        core.Settings.AreHostObjectsAllowed = false;
+        core.Settings.IsGeneralAutofillEnabled = false;
+        core.Settings.IsPasswordAutosaveEnabled = false;
         core.AddWebResourceRequestedFilter($"https://{Host}/*", CoreWebView2WebResourceContext.All);
         core.WebResourceRequested += OnResource;
         core.WebMessageReceived += OnMessage;
         if (AppCheck.ReportPath is not null) await core.AddScriptToExecuteOnDocumentCreatedAsync(AppCheck.ErrorHook);
-        core.NavigationCompleted += (_, _) =>
+        // The window shows the app's own pages and nothing else: whatever asks to go elsewhere (a link, a script, a
+        // redirect, a frame; about:, data:, file: and every other scheme included) is refused, in the top-level
+        // page and in frames alike. New windows, downloads and permission requests are refused as well.
+        core.NavigationStarting += (_, e) => { if (!IsOwnPage(e.Uri)) { e.Cancel = true; NoteBlocked("navigation", e.Uri); } };
+        core.FrameNavigationStarting += (_, e) => { if (!IsOwnPage(e.Uri)) { e.Cancel = true; NoteBlocked("frame navigation", e.Uri); } };
+        core.NewWindowRequested += (_, e) => { e.Handled = true; NoteBlocked("new window", e.Uri); };
+        core.DownloadStarting += (_, e) => { e.Cancel = true; NoteBlocked("download", e.DownloadOperation.Uri); };
+        core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
+        core.NavigationCompleted += (_, e) =>
         {
+            if (!e.IsSuccess || !IsOwnPage(core.Source)) return; // a refused navigation completes too, unsuccessfully
             _ready = true;
             if (AppCheck.ReportPath is not null && !_checking) { _checking = true; _ = AppCheck.Run(_app, _api, core, _app.ExitApp); }
         };
-        core.NewWindowRequested += (_, e) => e.Handled = true;
         core.Navigate($"https://{Host}/index.html");
     }
+
+    /// <summary>The app's own pages: https, the virtual host, nothing else.</summary>
+    internal static bool IsOwnPage(string? uri) =>
+        Uri.TryCreate(uri, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps && u.IsDefaultPort
+        && u.UserInfo.Length == 0 && string.Equals(u.Host, Host, StringComparison.OrdinalIgnoreCase);
+
+    int _blocked;
+
+    /// <summary>The first few refusals of a window go to errors.log (a page stuck in a loop must not fill it).</summary>
+    void NoteBlocked(string what, string? uri)
+    {
+        if (++_blocked > 5) return;
+        string where = Uri.TryCreate(uri, UriKind.Absolute, out var u) ? (u.Scheme is "http" or "https" ? $"{u.Scheme}://{u.Host}" : u.Scheme + ":") : "?";
+        Log.Write($"window: {what} to {where} refused");
+    }
+
+    /// <summary>What the page may load and run: its own files. No inline script, no eval, no frames, no outside address.</summary>
+    const string ContentPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+        "font-src 'self'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'";
 
     /// <summary>Removes browser components downloaded by earlier versions (the window is closed, so nothing holds them).</summary>
     static void PruneBrowserData(string folder)
@@ -148,7 +179,8 @@ internal sealed class MainForm : Form
         e.Response = stream is null
             ? env.CreateWebResourceResponse(null, 404, "Not Found", "")
             : env.CreateWebResourceResponse(stream, 200, "OK",
-                $"Content-Type: {mime}\nCache-Control: {(path.StartsWith("icon/") || path == "fileicon" ? "max-age=86400" : "no-cache")}");
+                $"Content-Type: {mime}\nCache-Control: {(path.StartsWith("icon/") || path == "fileicon" ? "max-age=86400" : "no-cache")}" +
+                $"\nX-Content-Type-Options: nosniff\nContent-Security-Policy: {ContentPolicy}");
     }
 
     // ---------------- bridge ----------------
@@ -170,14 +202,33 @@ internal sealed class MainForm : Form
         if (_ready) Post(new { @event = "settings", data = s });
     }
 
+    /// <summary>Recording was paused or resumed (tray menu, another page, or a timed pause that ran out).</summary>
+    public void PushPause(PauseState p)
+    {
+        if (_ready) Post(new { @event = "pause", data = p });
+    }
+
+    /// <summary>The one-time notice about the ACPI thermal zone is due while the window is open.</summary>
+    public void PushAcpiNotice()
+    {
+        if (_ready) Post(new { @event = "acpiNotice" });
+    }
+
     async void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
-        JsonElement msg;
-        try { msg = JsonDocument.Parse(e.WebMessageAsJson).RootElement; }
-        catch { return; }
-        int id = msg.GetProperty("id").GetInt32();
-        string method = msg.GetProperty("method").GetString() ?? "";
-        JsonElement p = msg.TryGetProperty("params", out var pp) ? pp : default;
+        // Only the app's own page talks to the bridge (frames and other origins cannot be loaded, and are not heard).
+        if (!IsOwnPage(e.Source)) return;
+        JsonElement msg, p;
+        int id;
+        string method;
+        try
+        {
+            msg = JsonDocument.Parse(e.WebMessageAsJson).RootElement;
+            id = msg.GetProperty("id").GetInt32();
+            method = msg.GetProperty("method").GetString() ?? "";
+            p = msg.TryGetProperty("params", out var pp) ? pp : default;
+        }
+        catch { return; } // not a request
 
         try
         {
@@ -187,7 +238,7 @@ internal sealed class MainForm : Form
                 "exportCsv" => ExportCsv(p),
                 "exportJson" => await ExportJsonAsync(p),
                 "openDataFolder" => Shell(AppSettings.DataDir),
-                "openFileLocation" => ShowInExplorer(p.GetProperty("path").GetString()),
+                "openFileLocation" => ShowInExplorer(p.ValueKind == JsonValueKind.Object && p.TryGetProperty("path", out var fp) && fp.ValueKind == JsonValueKind.String ? fp.GetString() : null),
                 "restartAsAdmin" => Do(Program.RestartElevated),
                 "exitApp" => Do(_app.ExitApp),
                 "saveSettings" => SaveSettings(p),
@@ -249,9 +300,10 @@ internal sealed class MainForm : Form
         return true;
     }
 
+    /// <summary>The path comes from the page: only an existing file on a local drive is shown (see <see cref="IconUtil.IsLocalFile"/>).</summary>
     static object? ShowInExplorer(string? path)
     {
-        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return false;
+        if (!IconUtil.IsLocalFile(path) || !File.Exists(path)) return false;
         Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
         return true;
     }

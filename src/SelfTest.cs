@@ -4,7 +4,7 @@ using System.Text;
 namespace ResourceLens;
 
 /// <summary>`ResourceLens.exe --selftest` writes a diagnostic report comparing the native readers with .NET APIs.</summary>
-internal static class SelfTest
+internal static partial class SelfTest
 {
     /// <summary>`--bench`: average cost of each sampling component (ms and allocated KB per call).</summary>
     public static int Bench()
@@ -55,14 +55,20 @@ internal static class SelfTest
         return 0;
     }
 
-    /// <summary>`--probe-sensors`: which temperature/clock/fan sources answer on this PC, with raw values.</summary>
-    public static int ProbeSensors()
+    /// <summary>
+    /// `--probe-sensors`: which temperature/clock/fan sources answer on this PC, with raw values.
+    /// The ACPI thermal zone follows the automatic rule (off with a battery); `--acpi=on` / `--acpi=off` forces it.
+    /// </summary>
+    public static int ProbeSensors(string[] args)
     {
         var sb = new StringBuilder();
         try
         {
+            bool? forced = args.Contains("--acpi=on") ? true : args.Contains("--acpi=off") ? false : null;
+            bool acpi = Sensors.AcpiWanted(forced);
+            sb.AppendLine($"battery: {Native.HasBattery()}; acpi thermal zone: {(acpi ? "read" : "not read")} ({(forced is null ? "automatic" : "forced")})");
             var sw = Stopwatch.StartNew();
-            using var s = new Sensors();
+            using var s = new Sensors(acpi);
             sb.AppendLine($"init {sw.ElapsedMilliseconds} ms, admin={Native.IsUserAnAdmin()}, sources: {s.Sources}");
             var opts = new System.Text.Json.JsonSerializerOptions { WriteIndented = true, IncludeFields = true };
             for (int i = 0; i < 3; i++)
@@ -80,14 +86,25 @@ internal static class SelfTest
         return 0;
     }
 
-    /// <summary>`--selftest-admin` (run elevated): per-process network via ETW + elevated autostart task, then cleans up.</summary>
-    public static int RunAdmin()
+    /// <summary>
+    /// `--selftest-admin` (run elevated): per-process network via ETW, then the elevated helper as a real elevated
+    /// process (refusals, the logon task, and — only with `--test-service=&lt;name&gt;` — a real service start / stop).
+    /// Leaves everything as it found it.
+    /// </summary>
+    public static int RunAdmin(string[] args)
     {
         var sb = new StringBuilder();
         bool ok = true;
         try
         {
             sb.AppendLine($"admin: {Native.IsUserAnAdmin()}");
+            if (!Native.IsUserAnAdmin())
+            {
+                sb.AppendLine("not elevated: run this from an administrator terminal");
+                sb.AppendLine("RESULT FAIL");
+                File.WriteAllText(Path.Combine(Path.GetTempPath(), "resourcelens-selftest-admin.txt"), sb.ToString());
+                return 1;
+            }
             using (var etw = NetworkEtw.TryStart())
             {
                 sb.AppendLine($"etw running: {etw.IsRunning} {etw.Error}");
@@ -116,16 +133,7 @@ internal static class SelfTest
                     ok &= total > 0;
                 }
             }
-            bool existedBefore = Autostart.TaskExists();
-            bool reg = Autostart.RegisterTask();
-            bool exists = Autostart.TaskExists();
-            sb.AppendLine($"scheduled task: existed before={existedBefore}, register={reg}, exists after={exists}");
-            ok &= reg && exists;
-            if (!existedBefore)
-            {
-                bool del = Autostart.UnregisterTask();
-                sb.AppendLine($"scheduled task cleanup: removed={del}, exists now={Autostart.TaskExists()}");
-            }
+            ok &= CheckHelperElevated(sb, args.FirstOrDefault(a => a.StartsWith("--test-service="))?["--test-service=".Length..]);
         }
         catch (Exception ex) { sb.AppendLine("EXCEPTION " + ex); ok = false; }
         sb.AppendLine(ok ? "RESULT OK" : "RESULT FAIL");
@@ -177,6 +185,13 @@ internal static class SelfTest
                 var d = etw.TakeDeltas();
                 sb.AppendLine($"etw pids with traffic: {d.Count}, bytes {d.Values.Sum(v => v.rx + v.tx)}");
             }
+
+            // Phase 1: validation of everything that crosses a trust boundary, and the schema backup. Nothing here
+            // acts on the system: no service is started or stopped, no prompt is raised, no task is touched.
+            ok &= CheckInputs(sb);
+            ok &= CheckPause(sb);
+            ok &= CheckHelper(sb);
+            ok &= CheckStoreUpgrade(sb);
         }
         catch (Exception ex) { sb.AppendLine("EXCEPTION " + ex); ok = false; }
         sb.AppendLine(ok ? "RESULT OK" : "RESULT FAIL");

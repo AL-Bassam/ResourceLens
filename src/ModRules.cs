@@ -9,7 +9,7 @@ namespace ResourceLens;
 internal static class ModRulesInit
 {
     [ModuleInitializer]
-    internal static void Init() => Features.Register(new RulesFeature());
+    internal static void Init() => Features.Register(() => new RulesFeature());
 }
 
 /// <summary>rules.json: the user's per-application rules, ProBalance settings and a pending power plan restore.</summary>

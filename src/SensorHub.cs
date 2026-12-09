@@ -21,17 +21,25 @@ internal static class SensorHub
 
     public static string? Sources { get; private set; }
 
-    /// <summary>Follows the temperatures setting; the first enable starts the reader thread.</summary>
-    public static bool Enabled
+    static volatile bool _acpi;
+
+    public static bool Enabled => _enabled;
+
+    /// <summary>
+    /// Follows the settings: sensors on or off, and whether the ACPI thermal zone is one of the sources (a change
+    /// re-creates the reader, so the counter is really gone when it is switched off). The first enable starts the thread.
+    /// </summary>
+    public static void Configure(bool enabled, bool acpi)
     {
-        get => _enabled;
-        set
+        if (_enabled == enabled && _acpi == acpi) return;
+        _acpi = acpi;
+        _enabled = enabled;
+        lock (Gate)
         {
-            if (_enabled == value) return;
-            _enabled = value;
-            lock (Gate) _thread ??= Start();
-            Wake.Set();
+            if (_thread is null && !enabled) return; // never switched on: nothing to tell
+            _thread ??= Start();
         }
+        Wake.Set();
     }
 
     static Thread Start()
@@ -55,6 +63,13 @@ internal static class SensorHub
                 lock (Gate) _last = null;
                 continue;
             }
+            // The ACPI setting changed: start over with the new set of sources.
+            if (sensors is not null && sensors.Acpi != _acpi)
+            {
+                sensors.Dispose();
+                sensors = null;
+                lock (Gate) _last = null;
+            }
             // Requests from the recorder, the overlay and the Performance page arrive together: read once.
             if (sensors is not null && Environment.TickCount64 - Volatile.Read(ref _lastAt) < 500) continue;
 
@@ -64,7 +79,7 @@ internal static class SensorHub
 #if DEBUG
                 if (Environment.GetEnvironmentVariable("RESOURCELENS_TEST_STALL") == "sensors") { Step = "test stall"; Thread.Sleep(Timeout.Infinite); }
 #endif
-                sensors ??= new Sensors();
+                if (sensors is null) { sensors = new Sensors(_acpi); StartupTrace.Mark("sensors: sources"); }
                 Sources = sensors.Sources;
                 var r = sensors.Read();
                 lock (Gate)

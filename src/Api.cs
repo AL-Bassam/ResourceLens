@@ -27,7 +27,17 @@ internal sealed class Api(TrayApp app)
             sensorSources = app.Collector.SensorSources,
             cpuName = HardwareInfo.Cpu().Name,
             gpuName = string.Join(", ", HardwareInfo.Gpus().Select(g => g.Name)),
+            pause = app.PauseState,
+            hasBattery = Native.HasBattery(),
+            acpiNotice = app.Settings.AcpiNotice == 1,
         },
+        // ---- pause, privacy, backups ----
+        "pauseState" => app.PauseState,
+        "pauseSet" => PauseSet(S(p, "mode", "")),
+        "acpiNoticeAnswer" => AcpiNoticeAnswer(p.ValueKind == JsonValueKind.Object && p.TryGetProperty("enable", out var ae) && ae.ValueKind == JsonValueKind.True),
+        "knownApps" => KnownApps(),
+        "backupInfo" => BackupInfo(),
+        "backupDelete" => new { ok = Store.DeleteBackup(AppSettings.DataDir, S(p, "file", "")), backups = BackupInfo() },
         "live" => app.Collector.Latest,
         "ranges" => app.Queries.Boots(),
         "summary" => app.Queries.Summary(L(p, "from"), L(p, "to")),
@@ -93,9 +103,46 @@ internal sealed class Api(TrayApp app)
         return new { path, size = new FileInfo(path).Length };
     }
 
+    /// <summary>"15m", "1h", "restart", "manual" or "resume"; anything else is refused.</summary>
+    object PauseSet(string mode)
+    {
+        if (app.SetPause(mode) is { } state) return new { ok = true, pause = state };
+        return new { ok = false, error = "invalid" };
+    }
+
+    object AcpiNoticeAnswer(bool enable)
+    {
+        app.AnswerAcpiNotice(enable);
+        return new { settings = app.Settings };
+    }
+
+    /// <summary>The kept schema backups (newest first) and how many are kept.</summary>
+    static object BackupInfo() => new
+    {
+        keep = Store.KeepBackups,
+        files = Store.Backups(AppSettings.DataDir).Select(b => new { file = b.File, size = b.Size, version = b.Version, stamp = b.Stamp }).ToList(),
+    };
+
+    /// <summary>Applications that have had a window: suggestions for the list of apps whose titles are never recorded.</summary>
+    object KnownApps()
+    {
+        var list = new List<object>();
+        using var c = app.Store.OpenReader();
+        using var q = c.CreateCommand();
+        q.CommandText = "SELECT name, descr FROM names WHERE id IN (SELECT nid FROM inst WHERE title IS NOT NULL) ORDER BY name COLLATE NOCASE LIMIT 500";
+        using var r = q.ExecuteReader();
+        while (r.Read()) list.Add(new { name = r.GetString(0), descr = r.IsDBNull(1) ? null : r.GetString(1) });
+        return list;
+    }
+
     public object SaveSettings(JsonElement p)
     {
         var next = AppSettings.FromJson(p.GetProperty("settings"));
+        // Owned by the app, not by the settings page: a page holding an older copy of the settings must not resume a
+        // paused recording, extend a pause, or reopen the one-time notice.
+        var now = app.Settings;
+        next.PausedUntil = now.PausedUntil;
+        next.AcpiNotice = now.AcpiNotice;
         string? autostartError = app.ApplySettings(next);
         return new { settings = app.Settings, autostartError, autostartRunKey = Autostart.RunKeyEnabled() };
     }

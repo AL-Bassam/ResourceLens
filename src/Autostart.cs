@@ -44,18 +44,17 @@ internal static class Autostart
             if (!s.Autostart)
             {
                 SetRunKey(false);
-                if (TaskExists()) return RunElevatedHelper("--unregister-task");
+                if (TaskExists()) return RunElevatedHelper("autostart.unregister");
                 return null;
             }
             if (!s.AutostartElevated)
             {
                 SetRunKey(true);
-                if (TaskExists()) return RunElevatedHelper("--unregister-task");
+                if (TaskExists()) return RunElevatedHelper("autostart.unregister");
                 return null;
             }
             SetRunKey(false);
-            if (Native.IsUserAnAdmin()) return RegisterTask() ? null : "task-failed";
-            return RunElevatedHelper("--register-task");
+            return RunElevatedHelper("autostart.register");
         }
         catch (Exception ex)
         {
@@ -74,29 +73,28 @@ internal static class Autostart
         {
             if (!s.Autostart || !s.AutostartElevated) { Apply(s); return; }
             if (TaskExists()) { SetRunKey(false); return; }
-            if (Native.IsUserAnAdmin() && RegisterTask()) { SetRunKey(false); Log.Write("autostart: elevated logon task was missing; re-created"); return; }
+            // Only when already elevated: a repair at startup must never raise a UAC prompt.
+            if (Native.IsUserAnAdmin() && ElevatedClient.Run("autostart.register") == ElevatedHelper.Ok)
+            { SetRunKey(false); Log.Write("autostart: elevated logon task was missing; re-created"); return; }
             SetRunKey(true);
             Log.Write("autostart: elevated logon task is missing; starting normally at logon until it is enabled again in Settings");
         }
         catch (Exception ex) { Log.Write("autostart repair", ex); }
     }
 
-    static string? RunElevatedHelper(string arg)
+    /// <summary>
+    /// Registers / removes the logon task through the elevated helper's allow-list (one UAC prompt; none when this
+    /// instance is already elevated). Returns null on success or an error code for the UI.
+    /// </summary>
+    static string? RunElevatedHelper(string op) => ElevatedClient.Run(op) switch
     {
-        if (Native.IsUserAnAdmin())
-        {
-            bool ok = arg == "--register-task" ? RegisterTask() : UnregisterTask();
-            return ok ? null : "task-failed";
-        }
-        try
-        {
-            var p = Process.Start(new ProcessStartInfo(ExePath, arg) { UseShellExecute = true, Verb = "runas" });
-            p?.WaitForExit(30_000);
-            return p is { HasExited: true, ExitCode: 0 } ? null : "task-failed";
-        }
-        catch (System.ComponentModel.Win32Exception) { return "uac-cancelled"; }
-    }
+        ElevatedHelper.Ok => null,
+        ElevatedClient.UacCancelled => "uac-cancelled",
+        ElevatedHelper.OtherUser => "other-user",
+        _ => "task-failed",
+    };
 
+    /// <summary>Creates the elevated logon task. Runs elevated only (the helper's "autostart.register").</summary>
     public static bool RegisterTask()
     {
         string user = $"{Environment.UserDomainName}\\{Environment.UserName}";
@@ -134,12 +132,19 @@ internal static class Autostart
               </Actions>
             </Task>
             """;
-        string tmp = Path.Combine(Path.GetTempPath(), $"resourcelens-task-{Guid.NewGuid():N}.xml");
+        // schtasks reads the definition from a file. It goes to Windows' own temp folder, where only administrators
+        // can change a file once it exists, under a name nobody can predict and that must not exist yet: a program
+        // running as the user cannot swap the definition between this write and the import. (The user's %TEMP%
+        // would allow exactly that.)
+        string tmp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp", $"resourcelens-task-{Guid.NewGuid():N}.xml");
         try
         {
-            File.WriteAllText(tmp, xml, System.Text.Encoding.Unicode);
+            using (var f = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var w = new StreamWriter(f, System.Text.Encoding.Unicode))
+                w.Write(xml);
             return RunSchtasks($"/Create /TN \"{TaskName}\" /XML \"{tmp}\" /F") == 0;
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
         finally { try { File.Delete(tmp); } catch { } }
     }
 

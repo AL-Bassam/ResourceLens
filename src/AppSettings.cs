@@ -29,8 +29,29 @@ public sealed class AppSettings
     /// <summary>How many individual processes (PIDs) are stored per metric each snapshot.</summary>
     public int TopInstances { get; set; } = 30;
 
+    /// <summary>
+    /// The ACPI thermal zone as a CPU-temperature source. null = automatic: off on a PC with a battery (reading it
+    /// wakes the embedded controller on laptops), on otherwise. true / false = the user's explicit choice.
+    /// </summary>
+    public bool? AcpiThermal { get; set; }
+
+    /// <summary>
+    /// The one-time notice for PCs whose only CPU temperature came from ACPI before it became optional:
+    /// 0 = not decided yet, 1 = to be shown, 2 = settled. Set by the app, never by the settings page.
+    /// </summary>
+    public int AcpiNotice { get; set; }
+
     /// <summary>Record the title of the window in the foreground with every snapshot.</summary>
     public bool RecordWindowTitles { get; set; } = true;
+
+    /// <summary>Applications (executable names) whose window titles are never read or recorded.</summary>
+    public List<string> TitleExcludedApps { get; set; } = new();
+
+    /// <summary>
+    /// Recording paused: 0 = recording, -1 = until resumed by hand, otherwise the Unix time (ms) it resumes at.
+    /// ("Until restart" is not stored: it ends with the process.) Set by the app, never by the settings page.
+    /// </summary>
+    public long PausedUntil { get; set; }
 
     /// <summary>Days during which every snapshot is kept as-is before being compacted to 1-minute averages.</summary>
     public int FullResolutionDays { get; set; } = 7;
@@ -111,6 +132,26 @@ public sealed class AppSettings
         OverlayScale = Math.Clamp(OverlayScale, 60, 200);
         if (Language is not ("ar" or "en")) Language = DefaultLanguage;
         if (Theme is not ("dark" or "light" or "system")) Theme = "dark";
+        AcpiNotice = Math.Clamp(AcpiNotice, 0, 2);
+        TitleExcludedApps = (TitleExcludedApps ?? new()).Select(ExeName).Where(n => n is not null).Select(n => n!)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxTitleExcludedApps).ToList();
+        // A timed pause is never longer than the longest one offered: a damaged value or a clock set back cannot
+        // silently switch recording off for good. One that has run out is simply "recording".
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (PausedUntil < -1 || (PausedUntil > 0 && PausedUntil <= now)) PausedUntil = 0;
+        else if (PausedUntil > now + RecordingPause.LongestTimedMs) PausedUntil = now + RecordingPause.LongestTimedMs;
+    }
+
+    public const int MaxTitleExcludedApps = 200;
+
+    /// <summary>"C:\Apps\KeePass.exe", " keepass " -> "KeePass.exe" / "keepass.exe"; null when it cannot be a process name.</summary>
+    public static string? ExeName(string? text)
+    {
+        string name = (text ?? "").Trim().Trim('"').Trim();
+        int slash = name.LastIndexOfAny(new[] { '\\', '/' });
+        if (slash >= 0) name = name[(slash + 1)..];
+        if (name.Length is 0 or > 100 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Any(char.IsControl)) return null;
+        return name.Contains('.') ? name : name + ".exe";
     }
 
     public static AppSettings Load()

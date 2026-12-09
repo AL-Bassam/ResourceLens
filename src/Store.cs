@@ -49,28 +49,55 @@ public sealed partial class Store : IDisposable
     readonly SqliteConnection _writer;
     readonly object _writeLock = new();
 
+    /// <summary>What the constructor is busy with ("check", "backup", "migrate", "compact", "repair"): the start-up notice reads it.</summary>
+    internal static volatile string Stage = "";
+
+    /// <summary>
+    /// Opens (or creates) the history file. May take seconds on a large file — integrity check, and once per schema
+    /// change the backup — so the tray app runs it off the UI thread. Throws <see cref="StoreUpgradeException"/> when
+    /// the file needs a change this version cannot record without and the backup before it could not be made.
+    /// </summary>
     public Store()
     {
         Directory.CreateDirectory(AppSettings.DataDir);
         _cs = new SqliteConnectionStringBuilder { DataSource = DbPath, Cache = SqliteCacheMode.Private, Pooling = true }.ToString();
+        Stage = "check";
         string? damaged = SetAsideIfDamaged(_cs);
+        StartupTrace.Mark("db check");
         _writer = new SqliteConnection(_cs);
         _writer.Open();
         // FULL: every commit reaches the disk, so a system crash (e.g. a GPU driver reset) cannot tear the file.
         // auto_vacuum only takes effect on a new, empty file; older files are switched once by CompactOnce.
+        // None of these changes the schema.
         Exec(_writer, """
             PRAGMA auto_vacuum=INCREMENTAL;
             PRAGMA journal_mode=WAL;
             PRAGMA synchronous=FULL;
             PRAGMA temp_store=MEMORY;
             PRAGMA cache_size=-2000;
+            """);
+        // Schema: created for a new file; an existing file is changed only after a verified backup (StoreBackup.cs).
+        try { LastUpgrade = Upgrade(_writer, DbPath); }
+        catch { _writer.Dispose(); SqliteConnection.ClearAllPools(); throw; }
+        Stage = "compact";
+        CompactOnce();
+        Stage = "repair";
+        if (damaged is not null) Salvage(damaged);
+        Stage = "";
+        StartupTrace.Mark("db open");
+    }
+
+    /// <summary>The current schema, for a new file; <see cref="Migrate"/> runs it on an older one to add what is missing.</summary>
+    const string Schema = """
             CREATE TABLE IF NOT EXISTS sys(
                 ts INTEGER PRIMARY KEY, dt INTEGER NOT NULL, boot INTEGER NOT NULL,
                 cpu REAL, cpu_max REAL, gpu REAL, gpu_max REAL,
                 mem_used INTEGER, mem_max INTEGER, mem_total INTEGER,
                 commit_used INTEGER, commit_limit INTEGER,
                 disk_r INTEGER, disk_w INTEGER, net_rx INTEGER, net_tx INTEGER,
-                procs INTEGER);
+                procs INTEGER, fg_iid INTEGER, fg_title INTEGER,
+                cpu_temp REAL, cpu_temp_max REAL, gpu_temp REAL, gpu_temp_max REAL, cpu_mhz REAL, gpu_mhz REAL,
+                pkg_power REAL, gpu_power REAL, gpu_ded INTEGER, gpu_shared INTEGER, fan_rpm INTEGER);
             CREATE TABLE IF NOT EXISTS names(
                 id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
                 path TEXT, descr TEXT, icon BLOB, resolved INTEGER NOT NULL DEFAULT 0);
@@ -97,33 +124,7 @@ public sealed partial class Store : IDisposable
             CREATE INDEX IF NOT EXISTS inst_nid ON inst(nid);
             CREATE INDEX IF NOT EXISTS sys_boot ON sys(boot);
             CREATE INDEX IF NOT EXISTS events_ts ON events(ts);
-            """);
-        // v1 -> v2 migration: foreground window columns
-        var cols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        using (var q = _writer.CreateCommand())
-        {
-            q.CommandText = "PRAGMA table_info(sys)";
-            using var r = q.ExecuteReader();
-            while (r.Read()) cols.Add(r.GetString(1));
-        }
-        if (!cols.Contains("fg_iid")) Exec(_writer, "ALTER TABLE sys ADD COLUMN fg_iid INTEGER; ALTER TABLE sys ADD COLUMN fg_title INTEGER;");
-        // v2 -> v3: sensors (temperatures, clocks, power, GPU memory, fan)
-        if (!cols.Contains("cpu_temp"))
-            Exec(_writer, """
-                ALTER TABLE sys ADD COLUMN cpu_temp REAL; ALTER TABLE sys ADD COLUMN cpu_temp_max REAL;
-                ALTER TABLE sys ADD COLUMN gpu_temp REAL; ALTER TABLE sys ADD COLUMN gpu_temp_max REAL;
-                ALTER TABLE sys ADD COLUMN cpu_mhz REAL; ALTER TABLE sys ADD COLUMN gpu_mhz REAL;
-                ALTER TABLE sys ADD COLUMN pkg_power REAL; ALTER TABLE sys ADD COLUMN gpu_power REAL;
-                ALTER TABLE sys ADD COLUMN gpu_ded INTEGER; ALTER TABLE sys ADD COLUMN gpu_shared INTEGER;
-                ALTER TABLE sys ADD COLUMN fan_rpm INTEGER;
-                """);
-        // v3 -> v4: the per-process index is gone. It cost ~13 bytes per row and, being keyed by process, ~40 scattered
-        // page writes per sample; per-process reads scan the time range of the primary key instead. (proc_nid_ts stays:
-        // grouping a long range by application without it means sorting every row.)
-        Exec(_writer, "DROP INDEX IF EXISTS iproc_iid_ts;");
-        CompactOnce();
-        if (damaged is not null) Salvage(damaged);
-    }
+            """;
 
     /// <summary>
     /// One-time switch of an older file to auto_vacuum=INCREMENTAL (needs a full VACUUM), so space freed by retention
@@ -196,6 +197,19 @@ public sealed partial class Store : IDisposable
             _nameIds[name] = id;
             isNew = true;
             return id;
+        }
+    }
+
+    /// <summary>The id of an application already in the history, or 0. Never writes (used while recording is paused).</summary>
+    public long FindNameId(string name)
+    {
+        lock (_writeLock)
+        {
+            if (_nameIds.TryGetValue(name, out var id)) return id;
+            using var q = _writer.CreateCommand();
+            q.CommandText = "SELECT id FROM names WHERE name=$n";
+            q.Parameters.AddWithValue("$n", name);
+            return q.ExecuteScalar() is long found ? found : 0;
         }
     }
 

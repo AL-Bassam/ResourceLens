@@ -64,21 +64,28 @@ internal static unsafe class ProcessControl
         return killed > 0 ? new { ok = true, killed, failed } : Fail(err ?? "not-running");
     }
 
+    /// <summary>
+    /// The five levels the menu offers. "Realtime" is deliberately absent (a busy realtime process starves input and
+    /// the system itself), and an unknown word is an error rather than a silent "normal".
+    /// </summary>
+    static ProcessPriorityClass? PriorityOf(string level) => level switch
+    {
+        "high" => ProcessPriorityClass.High,
+        "above" => ProcessPriorityClass.AboveNormal,
+        "normal" => ProcessPriorityClass.Normal,
+        "below" => ProcessPriorityClass.BelowNormal,
+        "idle" => ProcessPriorityClass.Idle,
+        _ => null,
+    };
+
     public static object SetPriority(int pid, string level)
     {
+        if (PriorityOf(level) is not { } cls) return Fail("invalid", "level");
         try
         {
             using var p = Process.GetProcessById(pid);
-            if (p.Id <= 4) return Fail("critical");
-            p.PriorityClass = level switch
-            {
-                "realtime" => ProcessPriorityClass.RealTime,
-                "high" => ProcessPriorityClass.High,
-                "above" => ProcessPriorityClass.AboveNormal,
-                "below" => ProcessPriorityClass.BelowNormal,
-                "idle" => ProcessPriorityClass.Idle,
-                _ => ProcessPriorityClass.Normal,
-            };
+            if (p.Id <= 4 || Critical.Contains(p.ProcessName)) return Fail("critical", p.ProcessName);
+            p.PriorityClass = cls;
             return new { ok = true };
         }
         catch (Exception ex) { return Fail(Code(ex), ex.Message); }
@@ -239,30 +246,12 @@ internal static class StartupApps
     }
 }
 
-/// <summary>Windows services, like Task Manager's "Services" page, with start / stop / restart.</summary>
-internal static unsafe class ServicesInfo
+/// <summary>
+/// Windows services, like Task Manager's "Services" page. Start / stop / restart go through the elevated helper
+/// (<see cref="ElevatedClient"/>): this class only lists, and says per service which actions ResourceLens offers.
+/// </summary>
+internal static class ServicesInfo
 {
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern IntPtr OpenSCManagerW(string? machine, string? db, uint access);
-
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern IntPtr OpenServiceW(IntPtr scm, string name, uint access);
-
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool EnumServicesStatusExW(IntPtr scm, int level, uint type, uint state, IntPtr buf, int size, out int needed, out int count, ref int resume, string? group);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    static extern bool StartServiceW(IntPtr svc, int argc, IntPtr argv);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    static extern bool ControlService(IntPtr svc, int control, byte* status);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    static extern bool QueryServiceStatus(IntPtr svc, byte* status);
-
-    [DllImport("advapi32.dll")]
-    static extern bool CloseServiceHandle(IntPtr h);
-
     [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
     static extern int SHLoadIndirectString(string src, StringBuilder outBuf, int cch, IntPtr reserved);
 
@@ -271,47 +260,53 @@ internal static unsafe class ServicesInfo
     public static List<object> List()
     {
         var list = new List<object>();
-        IntPtr scm = OpenSCManagerW(null, null, 0x0004 /* ENUMERATE */);
-        if (scm == IntPtr.Zero) return list;
-        try
+        foreach (var s in ServiceOps.Enumerate() ?? new())
         {
-            int resume = 0;
-            EnumServicesStatusExW(scm, 0, 0x30, 3, IntPtr.Zero, 0, out int needed, out _, ref resume, null);
-            IntPtr buf = Marshal.AllocHGlobal(needed + 8192);
+            int start = 3; bool delayed = false; string? descr = null, account = null;
+            int? prot = 0;
             try
             {
-                resume = 0;
-                if (!EnumServicesStatusExW(scm, 0, 0x30, 3, buf, needed + 8192, out _, out int count, ref resume, null)) return list;
-                int stride = IntPtr.Size * 2 + 40;
-                for (int i = 0; i < count; i++)
-                {
-                    IntPtr e = buf + i * stride;
-                    string name = Marshal.PtrToStringUni(Marshal.ReadIntPtr(e)) ?? "";
-                    string disp = Marshal.PtrToStringUni(Marshal.ReadIntPtr(e, IntPtr.Size)) ?? name;
-                    int state = Marshal.ReadInt32(e, IntPtr.Size * 2 + 4);
-                    int pid = Marshal.ReadInt32(e, IntPtr.Size * 2 + 28);
-                    int start = 3; bool delayed = false; string? descr = null, account = null;
-                    try
-                    {
-                        using var k = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{name}");
-                        if (k?.GetValue("Start") is int st) start = st;
-                        delayed = k?.GetValue("DelayedAutostart") is int d && d == 1;
-                        account = k?.GetValue("ObjectName") as string;
-                        descr = Describe(name, k?.GetValue("Description") as string);
-                    }
-                    catch { }
-                    list.Add(new
-                    {
-                        name, display = disp, descr, pid = pid == 0 ? (int?)null : pid, account,
-                        status = state switch { 1 => "stopped", 2 => "starting", 3 => "stopping", 4 => "running", 5 => "continuing", 6 => "pausing", 7 => "paused", _ => "unknown" },
-                        startType = start switch { 0 => "boot", 1 => "system", 2 => delayed ? "auto-delayed" : "auto", 4 => "disabled", _ => "manual" },
-                    });
-                }
+                using var k = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{s.Name}");
+                if (k?.GetValue("Start") is int st) start = st;
+                delayed = k?.GetValue("DelayedAutostart") is int d && d == 1;
+                account = k?.GetValue("ObjectName") as string;
+                descr = Describe(s.Name, k?.GetValue("Description") as string);
+                prot = k is null ? null : k.GetValue("LaunchProtected") is int lp ? lp : 0;
             }
-            finally { Marshal.FreeHGlobal(buf); }
+            catch { prot = null; }
+            // For display only (which buttons to show): the action itself is checked again from the service handle.
+            var verdict = ServicePolicy.NameLooksValid(s.Name)
+                ? ServicePolicy.Evaluate(s.Name, s.Type, s.State, s.ControlsAccepted, start, prot, null)
+                : new ServiceVerdict("invalid", "invalid");
+            list.Add(new
+            {
+                name = s.Name, display = s.Display, descr, pid = s.Pid == 0 ? (int?)null : s.Pid, account,
+                status = s.State switch { 1 => "stopped", 2 => "starting", 3 => "stopping", 4 => "running", 5 => "continuing", 6 => "pausing", 7 => "paused", _ => "unknown" },
+                startType = start switch { 0 => "boot", 1 => "system", 2 => delayed ? "auto-delayed" : "auto", 4 => "disabled", _ => "manual" },
+                canStart = verdict.CanStart, canStop = verdict.CanStop,
+                noStart = verdict.StartRefusal, noStop = verdict.StopRefusal,
+            });
         }
-        finally { CloseServiceHandle(scm); }
         return list;
+    }
+
+    /// <summary>
+    /// The dashboard's start / stop / restart. Both words come from the page and are treated as untrusted: the action
+    /// must be one of the three, and the name goes through the helper's validation (text, then the service control
+    /// manager's own list, then the policy) before anything is asked of Windows.
+    /// </summary>
+    public static object Control(string name, string action)
+    {
+        ServiceAction? act = action switch { "start" => ServiceAction.Start, "stop" => ServiceAction.Stop, "restart" => ServiceAction.Restart, _ => null };
+        if (act is null) return new { ok = false, error = "invalid", detail = "action" };
+        if (!ServicePolicy.NameLooksValid(name)) return new { ok = false, error = "invalid", detail = "name" };
+        // Why a protected service is refused (for the message); the helper folds every reason into one exit code.
+        if (ServiceOps.Run(act.Value, name, dryRun: true, out string? reason) == ElevatedHelper.Protected)
+            return new { ok = false, error = "protected", detail = reason };
+        int code = ElevatedClient.Run("service." + action, name);
+        string? error = ElevatedClient.Error(code);
+        if (error is null) return new { ok = true };
+        return new { ok = false, error, detail = ElevatedClient.Detail(code) };
     }
 
     static string? Describe(string name, string? raw)
@@ -330,47 +325,4 @@ internal static unsafe class ServicesInfo
         }
     }
 
-    static int State(IntPtr svc)
-    {
-        byte* st = stackalloc byte[28];
-        return QueryServiceStatus(svc, st) ? *(int*)(st + 4) : 0;
-    }
-
-    public static object Control(string name, string action)
-    {
-        IntPtr scm = OpenSCManagerW(null, null, 0x0001 /* CONNECT */);
-        if (scm == IntPtr.Zero) return new { ok = false, error = "access-denied" };
-        try
-        {
-            IntPtr svc = OpenServiceW(scm, name, 0x0010 | 0x0020 | 0x0004 /* START | STOP | QUERY_STATUS */);
-            if (svc == IntPtr.Zero) return new { ok = false, error = Marshal.GetLastWin32Error() == 5 ? "access-denied" : "failed" };
-            try
-            {
-                if (action is "stop" or "restart")
-                {
-                    byte* st = stackalloc byte[28];
-                    if (State(svc) != 1 && !ControlService(svc, 1, st))
-                    {
-                        int err = Marshal.GetLastWin32Error();
-                        if (err != 1062) return new { ok = false, error = err == 5 ? "access-denied" : "failed", detail = new Win32Exception(err).Message };
-                    }
-                    var until = DateTime.UtcNow.AddSeconds(20);
-                    while (State(svc) != 1 && DateTime.UtcNow < until) Thread.Sleep(250);
-                }
-                if (action is "start" or "restart")
-                {
-                    if (!StartServiceW(svc, 0, IntPtr.Zero))
-                    {
-                        int err = Marshal.GetLastWin32Error();
-                        if (err != 1056) return new { ok = false, error = err == 5 ? "access-denied" : "failed", detail = new Win32Exception(err).Message };
-                    }
-                    var until = DateTime.UtcNow.AddSeconds(20);
-                    while (State(svc) == 2 && DateTime.UtcNow < until) Thread.Sleep(250);
-                }
-                return new { ok = true };
-            }
-            finally { CloseServiceHandle(svc); }
-        }
-        finally { CloseServiceHandle(scm); }
-    }
 }
