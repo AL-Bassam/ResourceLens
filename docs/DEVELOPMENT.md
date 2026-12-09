@@ -29,7 +29,7 @@ For day-to-day work, `dotnet build` produces a Debug build in `bin\Debug`.
 | `--selftest` | Compares the native readers (processes, memory, CPU) with .NET's own APIs; checks input validation, the recording pause, the elevated helper without elevation (refusals and dry runs only, nothing is started or stopped) and the history backup before a schema change (on a made-up database in `%TEMP%`). |
 | `--bench` | Measures the cost of each sampling component. |
 | `--probe-sensors [--acpi=on\|off]` | Lists the sensor sources and GPU adapters found, with three readings, in `%TEMP%\resourcelens-sensors.txt`. Says whether the PC has a battery and whether the ACPI thermal zone is read. |
-| `--selftest-admin [--test-service=<name>]` | Tests per-process network (ETW), the elevated logon task and the elevated helper; needs administrator rights. A real service is started or stopped only when one is named, and is put back as it was. |
+| `--selftest-admin [--test-service=<name>]` | Tests per-process network (ETW) and the elevated helper; needs administrator rights. A real service is started or stopped only when one is named, and is put back as it was. It never creates or removes a logon task: an old elevated logon task left by 1.4.x is only read, and its removal is run as a dry run. The report goes to `%TEMP%\resourcelens-selftest-admin.txt` only, as a new file (not through a link or junction). |
 | `--startup-trace=<file>` | Writes when each startup step finished (milliseconds since the process started). |
 | `--exit` | Asks the running copy to shut down cleanly (used by the installer). Waits for every `ResourceLens` process to end, including ones in other data folders. |
 | `--uninstall [--quiet]` | What *Installed apps* runs. |
@@ -37,6 +37,11 @@ For day-to-day work, `dotnet build` produces a Debug build in `bin\Debug`.
 
 Not a test switch: `--elevated-op <op> [arg]` is the short-lived elevated helper (one action from a fixed list, then it
 exits; the result is its exit code). It must be the first argument. See `ARCHITECTURE.md` section 9.
+
+An elevated process refuses `--check`, `--check-size`, `--shots`, `--startup-trace`, `--selftest`, `--bench`,
+`--probe-sensors`, `--acpi` and `--devserver` (exit code 2, one line in `errors.log`): they write to a path from the
+command line or load the UI from disk. Run them from a normal, unelevated prompt. A new switch that writes a file or
+loads anything from a path belongs in `ElevatedStart.RefusedSwitch`.
 
 Reports are written to `%TEMP%`.
 
@@ -89,7 +94,8 @@ Combine it with `--check` to see how every page behaves without those readings.
 | `src/ModCounters*.cs`, `ui/counters.*` | Performance counters: browser, live chart, recording |
 | `src/OverlayWindow.cs`, `src/HotkeyWindow.cs` | The gaming overlay and its hotkey |
 | `src/MainForm.cs`, `src/Api.cs` | The WebView2 window and its bridge to the page |
-| `src/Autostart.cs`, `src/Uninstaller.cs`, `src/Sandbox.cs` | Autostart (Run key or elevated logon task), uninstall, container detection |
+| `src/Autostart.cs`, `src/Uninstaller.cs`, `src/Sandbox.cs` | Autostart (the Run key only; finds and, on the user's click, removes the elevated logon task 1.4.x left), uninstall, container detection |
+| `src/ElevatedStart.cs` | What an elevated start refuses, and the fixed-path report write of `--selftest-admin` |
 | `src/ElevatedHelper.cs`, `src/ElevatedClient.cs` | The short-lived elevated helper (`--elevated-op`): its fixed list of operations, and how the app starts it |
 | `src/ServiceControl.cs` | Which services may be started or stopped, and doing it through the Service Control Manager |
 | `src/StoreBackup.cs` | Schema version, and a checked backup of `history.db` before any schema change |

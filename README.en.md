@@ -88,12 +88,15 @@ Reading the exact core temperature of every processor requires a kernel-mode dri
 
 ## Administrator rights
 
-ResourceLens runs as a standard user. The following features need administrator rights, which can be enabled under **Settings › Run as administrator** (Windows asks once):
+ResourceLens runs as a standard user. The following features need ResourceLens itself to run with administrator rights, through **Settings › Restart as administrator** (Windows asks every time, and the rights end when ResourceLens closes):
 
 - per-application network usage;
 - blocking applications in Windows Firewall;
-- starting and stopping services;
 - Lenovo fan and temperature sensors.
+
+Starting and stopping services does not: Windows asks for approval for each action, and only that action runs elevated.
+
+ResourceLens starts with Windows as a standard user only. The "start with Windows as administrator" option of the 1.4.x versions has been removed: it started ResourceLens with administrator rights at every sign-in without Windows asking, from a folder the user's own programs can change. If the task that option created is still there, ResourceLens offers to remove it (administrator approval once), and uninstalling removes it too.
 
 ## Privacy
 

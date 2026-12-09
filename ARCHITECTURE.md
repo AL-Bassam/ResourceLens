@@ -55,7 +55,7 @@
 
 ## 5. الجسر بين JavaScript و C#
 
-- **المضيف**: مضيف افتراضي `resourcelens.app` (ثابت في `MainForm.cs` السطر 12). لا يُستخدم `SetVirtualHostNameToFolderMapping`؛ بل فلتر `WebResourceRequested` على `https://resourcelens.app/*` (السطر 89) يخدم الملفات من الموارد المضمّنة في التجميعة (`UiResources.Open`)، والأيقونات من `icon/{nid}` (من `names.icon`) و`fileicon?p=<path>` (من الملف مباشرة).
+- **المضيف**: مضيف افتراضي `resourcelens.app` (ثابت في `MainForm.cs` السطر 12؛ **منذ مراجعة 1-م: `resourcelens.example`**، القسم 10). لا يُستخدم `SetVirtualHostNameToFolderMapping`؛ بل فلتر `WebResourceRequested` على `https://resourcelens.app/*` (السطر 89) يخدم الملفات من الموارد المضمّنة في التجميعة (`UiResources.Open`)، والأيقونات من `icon/{nid}` (من `names.icon`) و`fileicon?p=<path>` (من الملف مباشرة).
 - **الضوابط الموجودة**: `NewWindowRequested` يُلغى دائماً (السطر 98)؛ أدوات المطوّر وقوائم السياق ومفاتيح المتصفح معطّلة إلا مع مصحِّح (الأسطر 84–88)؛ وسوم المتصفح تعطّل SmartScreen وتحديث المكوّنات (السطر 59). **لا يوجد معالج `NavigationStarting` في أي ملف** (بحثت في `src/` كله: صفر نتائج).
 - **الرسائل**: الصفحة ترسل `{id, method, params}` بـ `chrome.webview.postMessage` (`ui/app.js` الأسطر 83–94)، و`MainForm.OnMessage` (الأسطر 173–205) يرد بـ `{id, result}` أو `{id, error}`. الدفع من C#: `{event:"live", data}` بعد كل عينة و`{event:"settings", data}` عند تغيّر الإعدادات من خارج الصفحة. لا host objects.
 - **التوزيع**: سبع طرق تُنفَّذ على خيط الواجهة (حوارات وصدفة): `exportCsv`، `exportJson`، `openDataFolder`، `openFileLocation`، `restartAsAdmin`، `exitApp`، `saveSettings`. الباقي يذهب إلى `Api.Query` على ThreadPool، وما لا يعرفه `Api.Query` يذهب إلى `Features.Query` الذي يسأل كل وحدة، وإن لم تتعرف عليه وحدة يُرمى `Unknown method`.
@@ -110,7 +110,7 @@
 
 ### 6.4 الإعدادات (`src/AppSettings.cs`)
 
-القيم الافتراضية المتحقَّق منها: `IntervalSeconds=5`، `TopProcesses=20` (5–100)، `TopInstances=30` (5–200؛ منزلق الواجهة يقف عند 100)، `RecordWindowTitles=true`، `FullResolutionDays=7`، `RetentionDays=30`، `TrackSensors=true`، `PerProcessNetwork=true`، `EfficiencyMode=true`، `Autostart=true`، `AutostartElevated=false`، `AlertsEnabled=true` (الذاكرة 90%، المعالج 95%، الحرارة 90°م، الاستمرار 60 ثانية)، `OverlayEnabled=false`، `Theme="dark"`، واللغة من لغة عرض Windows.
+القيم الافتراضية المتحقَّق منها: `IntervalSeconds=5`، `TopProcesses=20` (5–100)، `TopInstances=30` (5–200؛ منزلق الواجهة يقف عند 100)، `RecordWindowTitles=true`، `FullResolutionDays=7`، `RetentionDays=30`، `TrackSensors=true`، `PerProcessNetwork=true`، `EfficiencyMode=true`، `Autostart=true`، `AutostartElevated=false` (**أُزيل في مراجعة 1-م**: قيمة محفوظة من 1.4.x لا تُقرأ وتسقط عند الحفظ التالي؛ وأُضيف `LegacyTaskNotice` 0/1/2 يملكه التطبيق، القسم 12)، `AlertsEnabled=true` (الذاكرة 90%، المعالج 95%، الحرارة 90°م، الاستمرار 60 ثانية)، `OverlayEnabled=false`، `Theme="dark"`، واللغة من لغة عرض Windows.
 
 ## 7. نمط الوحدات الإضافية (`src/Features.cs`)
 
@@ -148,6 +148,10 @@ interface IFeature : IDisposable {
 
 **منذ المرحلة 1:** البند 3 صار المساعد العام (القسم 9): `--register-task`/`--unregister-task` حُذفا، وحلّت محلهما العمليتان `autostart.register`/`autostart.unregister` في جدوله. وتشغيل الخدمات وإيقافها لم يعد يحتاج رفع التطبيق كله.
 
+**منذ مراجعة 1-م (قرار المستخدم 2026-12-09، F1):** البند 2 **أُزيل**. لا ينشئ ResourceLens مهمة تسجيل دخول، و`autostart.register` حُذف من جدول المساعد؛ التشغيل التلقائي هو مفتاح `HKCU\…\Run` وحده، ولا يطلب UAC أبداً. بقي `autostart.unregister` لإزالة المهمة التي تركها 1.4.x فقط، بعد التحقق منها (القسمان 9.4 و12). البند 1 (`restartAsAdmin`، للجلسة الحالية فقط) باقٍ لـ ETW وحساسات Lenovo والجدار.
+
+**تشغيل مرفوع يرفض مفاتيح التشخيص (منذ مراجعة 1-م، F2):** بعد توزيع المساعد مباشرة، عملية مرفوعة (`Native.IsUserAnAdmin`) ترفض `--check` و`--check-size` و`--shots` و`--startup-trace` و`--selftest` و`--bench` و`--probe-sensors` و`--acpi` و`--devserver` (حرفياً أو بصيغة `=…`، بلا حساسية لحالة الأحرف): سطر في `errors.log` ورمز الخروج 2، قبل أي شيء آخر (`src/ElevatedStart.cs`، `RefusedSwitch`). السبب: كلها تكتب في مسار يأتي من سطر الأوامر، أو تحمّل الواجهة من القرص، أو منطق اختبار لا يلزم مرفوعاً. `--selftest-admin` وحده مقبول (القسم التالي).
+
 ما كان يحتاج في 1.4.2 أن يكون التطبيق كله مرفوعاً: ETW لكل عملية (`NetworkEtw.cs` السطر 90)، حساسات Lenovo، حظر/فك حظر في الجدار (`ModNetFirewall.cs` الأسطر 34 و59، عبر `netsh`)، تشغيل/إيقاف الخدمات (`ServicesInfo.Control`)، تعطيل عناصر بدء التشغيل في HKLM (`StartupApps.SetEnabled`)، وتطبيق القواعد على عمليات مستخدمين آخرين.
 
 **مفاتيح الاختبار** (‏`Program.Main` الأسطر 25–36، `SelfTest.cs`، `AppCheck.cs`):
@@ -156,7 +160,7 @@ interface IFeature : IDisposable {
 |---|---|---|
 | `--check=<path>` | في المسار المعطى؛ وبجانبه `check-summary.json`، `check-full.json`، `check.csv`، وصور الصفحات، و`check-overlay.png` (لقطة من زاوية الشاشة) | لا سطر `FAIL`، وسطر `ui:` فيه `"errors":[]`. رمز الخروج 0 دائماً |
 | `--selftest` | `%TEMP%\resourcelens-selftest.txt` | السطر الأخير `RESULT OK` ورمز الخروج 0 |
-| `--selftest-admin` | `%TEMP%\resourcelens-selftest-admin.txt` | مثله (يحتاج رفعاً؛ يسجّل المهمة المجدولة ثم يحذفها) |
+| `--selftest-admin` | `%TEMP%\resourcelens-selftest-admin.txt` | مثله (يحتاج رفعاً؛ في 1.4.2 كان يسجّل المهمة المجدولة ثم يحذفها، ولم يعد — انظر الجدول التالي) |
 | `--bench` | `%TEMP%\resourcelens-bench.txt` | لا معيار نجاح؛ أرقام للمقارنة. رمز الخروج 0 |
 | `--probe-sensors` | `%TEMP%\resourcelens-sensors.txt` | لا معيار نجاح |
 
@@ -169,7 +173,7 @@ interface IFeature : IDisposable {
 | `--elevated-op <op> [arg]` | المساعد المرفوع (القسم 9). ليس مفتاح اختبار؛ يُعالَج قبل أي شيء آخر |
 | `--check=<path>` | يغطي أيضاً الطرق الجديدة، ورفض المدخلات السيئة (`priority realtime`، `serviceControl`، `backupDelete`، `pauseSet`)، والإيقاف الفعلي (لا صف جديد في الجداول مع استمرار الوحدات)، و18 محاولة خروج من صفحة التطبيق (سطر `leave the app`)، وسطرَي `startup:` و`schema:` |
 | `--selftest` | يضيف المجموعات `inputs` و`pause` و`elevated helper` و`schema backup` (قاعدة تركيبية في مجلد مؤقت) |
-| `--selftest-admin [--test-service=<name>]` | يضيف المساعد مرفوعاً؛ وتشغيل/إيقاف خدمة حقيقية فقط إن سُمّيت، ويعيدها إلى حالتها |
+| `--selftest-admin [--test-service=<name>]` | يضيف المساعد مرفوعاً؛ وتشغيل/إيقاف خدمة حقيقية فقط إن سُمّيت، ويعيدها إلى حالتها. **منذ 1-م:** لا ينشئ مهمة ولا يحذفها (يقرأ المهمة القديمة إن وُجدت ويشغّل إزالتها تشغيلاً جافاً فقط)، ويطبع عدد الخدمات المسموحة كما يراها المساعد مرفوعاً. يكتب تقريره في مساره الثابت فقط عبر `ElevatedStart.WriteNewFile`: يحذف الملف القديم، ينشئ ملفاً جديداً (`CREATE_NEW`)، ثم يقارن المسار النهائي للمقبض (`GetFinalPathNameByHandleW`) بالمسار المقصود؛ إن اختلف (رابط أو junction في الطريق) يحذف ما أنشأه ويخرج بالرمز 2 |
 | `--probe-sensors [--acpi=on\|off]` | يذكر البطارية وهل تُقرأ منطقة ACPI |
 | `--startup-trace=<file>` | يكتب علامات زمن البدء (`src/StartupTrace.cs`) |
 | `--paused` | داخلي: مثيل يعيد تشغيل نفسه أثناء «إيقاف حتى إعادة التشغيل» يمرره لخلفه |
@@ -182,7 +186,7 @@ interface IFeature : IDisposable {
 
 ### 9.1 الشكل
 
-وضع تشغيل في الملف التنفيذي نفسه، لا ملف ثانٍ (س7). السبب: التوزيع ملف واحد والمثبِّت ينسخ ملفاً واحداً؛ ملف ثانٍ يعني ملفاً ثانياً يُوقَّع ويُحدَّث ويمكن أن يختلف إصداره. والسابقة موجودة (القسم 8، البند 3).
+وضع تشغيل في الملف التنفيذي نفسه، لا ملف ثانٍ (س7؛ وأكّده المستخدم بعد المراجعة 1-م في 2026-12-09: لا NativeAOT ولا ملف تنفيذي ثانٍ، مع توثيق الخطر المتبقي في 9.3). السبب: التوزيع ملف واحد والمثبِّت ينسخ ملفاً واحداً؛ ملف ثانٍ يعني ملفاً ثانياً يُوقَّع ويُحدَّث ويمكن أن يختلف إصداره. والسابقة موجودة (القسم 8، البند 3).
 
 ```
 ResourceLens.exe --elevated-op <op> [<arg> ...]
@@ -210,6 +214,8 @@ ResourceLens.exe --elevated-op <op> [<arg> ...]
 
 فحص نصي عام قبل مُحقِّق العملية (مبني): اسم العملية مطابق حرفياً (حساس لحالة الأحرف)؛ عدد المعاملات مساوٍ تماماً؛ كل معامل 1–512 حرفاً بلا محارف تحكم وبلا `"`.
 
+**حدّ هذا الوعد — الخطر المتبقي (مراجعة 1-م، F2).** «لا يقرأ متغير بيئة» صحيح لكود المساعد وحده. مضيف .NET ووقت التشغيل يقرآن قبل `Main` متغيرات بيئة، منها `DOTNET_*` و`CORECLR_ENABLE_PROFILING`/`CORECLR_PROFILER`/`CORECLR_PROFILER_PATH` (تحميل profiler أصلي داخل العملية). و`DOTNET_STARTUP_HOOKS` لا يعمل في هذا النشر لأن `StartupHookSupport` معطّل افتراضياً مع التقليم (حسب وثائق .NET؛ لم يُتحقَّق بتجربة). والعملية التي يرفعها `runas` تبني بيئتها من ملف المستخدم، ومنه `HKCU\Environment` الذي يكتبه أي برنامج يعمل بحساب المستخدم. أي إن برنامجاً خبيثاً بالحساب نفسه قد يجعل وقت التشغيل يحمّل كوده داخل أي عملية .NET يرفعها المستخدم بعد ذلك، ومنها المساعد والتطبيق المرفوع كله (`restartAsAdmin`). هذا لا يخص ResourceLens، وMicrosoft لا تعدّ الانتقال بين عمليتين للمستخدم نفسه عبر UAC حدّاً أمنياً (UAC ليس security boundary في معايير الخدمة الأمنية لـ Windows)؛ وبرنامج بهذه القدرة يستطيع أصلاً استبدال الملف التنفيذي في مجلد التثبيت (9.7). **قرار المستخدم (2026-12-09):** المساعد يبقى في `ResourceLens.exe`، ويُوثَّق الخطر هنا وفي `PROGRESS.md`. ما خُفِّف دون تغيير الشكل: (1) لا شيء يعمل مرفوعاً دون موافقة UAC يراها المستخدم (أُزيلت مهمة الدخول المرفوعة، F1)؛ (2) التشغيل المرفوع يرفض مفاتيح التشخيص التي تكتب في مسار من سطر الأوامر أو تحمّل الواجهة من القرص (القسم 8)؛ (3) تقرير `--selftest-admin` في مساره الثابت فقط، ملفاً جديداً لا يمر عبر رابط. و`RESOURCELENS_DATADIR` (ومعه `RESOURCELENS_DEVPORT` في Debug) يقرؤه التطبيق المرفوع كله لا المساعد، كما في 1.4.2: مسجَّل ولم يُغيَّر.
+
 ### 9.4 القائمة البيضاء والتحقق
 
 جدول ثابت في الكود (`ElevatedHelper.Ops`): اسم العملية ← عدد المعاملات بالضبط ← مُحقِّق نصي ← دالة تفحص حالة النظام ثم تنفّذ (أو تكتفي بالفحص في التشغيل الجاف). المراحل تضيف صفوفاً؛ لا يوجد صف عام.
@@ -217,17 +223,17 @@ ResourceLens.exe --elevated-op <op> [<arg> ...]
 | العملية | المرحلة | المعاملات والتحقق (داخل المساعد) | ما لا تفعله أبداً |
 |---|---|---|---|
 | `service.start` / `service.stop` / `service.restart` `<name>` | 1 (س6) — **مبني** | الاسم 1–256 حرفاً من الحروف والأرقام و` _-.$@(){}+,#&'` فقط، لا يبدأ ولا ينتهي بمسافة؛ ثم يُطابَق (بلا حساسية لحالة الأحرف) بقائمة SCM لخدمات Win32 (`0x30`)، ويُفتح المقبض **بتهجئة SCM**؛ ثم تُقرأ من المقبض نفسه: النوع، الحالة، الأوامر المقبولة، نوع البدء، `LaunchProtected`؛ واسم ملف العملية المضيفة من PID الخدمة إن كانت تعمل؛ ثم `ServicePolicy.Evaluate` (القسم 9.8). إعادة التشغيل تحتاج السماح بالإيقاف والتشغيل معاً. الإيقاف لا يُجبر الخدمات المعتمدة (`ERROR_DEPENDENT_SERVICES_RUNNING` يُعاد كما هو). الانتظار 20 ثانية لكل خطوة | لا إنشاء ولا حذف خدمة، ولا تغيير إعدادها |
-| `autostart.register` | 1 — **مبني** (كان `--register-task`) | بلا معاملات. يُرفض (16) إن لم يكن الحساب المرفوع هو مستخدم سطح المكتب. يكتب تعريف المهمة في `%SystemRoot%\Temp` باسم عشوائي (`FileMode.CreateNew`)، ثم `schtasks /Create /XML`، ثم يحذف الملف | لا مهمة باسم آخر ولا ملف تنفيذي غير الملف الحالي |
-| `autostart.unregister` | 1 — **مبني** (كان `--unregister-task`) | بلا معاملات. `schtasks /Delete /TN ResourceLens` | لا يحذف غير المهمة `ResourceLens` |
+| `autostart.register` | **حُذف** في مراجعة 1-م (قرار المستخدم، F1). كان `--register-task` في 1.4.2 | — (يُرفض كأي عملية غير معروفة: 10) | لا عملية في الجدول تنشئ مهمة |
+| `autostart.unregister` | 1 — **مبني**؛ ضُيِّق في 1-م | بلا معاملات. لمستخدم سطح المكتب فقط (16). يقرأ تعريف `\ResourceLens` (`schtasks /Query /XML`) ولا يحذفه إلا إن كان فيه مُنفِّذ واحد هو هذا الحساب (SID، أو اسم يُترجم إليه) و`<Actions>` واحد فيه `Exec` واحد اسم ملفه `ResourceLens.exe`، بلا `ComHandler` ولا غيره (`Autostart.IsLegacyTask`). لا مهمة = 0؛ تعذّرت القراءة أو لم تطابق = 13 بلا أثر | لا يحذف مهمة حساب آخر، ولا مهمة تشغّل برنامجاً آخر، ولا مهمة باسم آخر |
 | `service.starttype` `<name> <auto\|auto-delayed\|manual\|disabled>` | 5 | الاسم كما سبق؛ القيمة من الأربع فقط؛ الخدمة الحالية ليست `boot` ولا `system`؛ ليست في قائمة الحماية عند `disabled` | لا `boot`/`system`، لا حذف |
 | `firewall.block` `<exePath>` / `firewall.unblock` `<exeName>` | 5 | نفس تحقق `ModNetFirewall.Block` اليوم: مسار مطلق، بلا `"`، الملف موجود، الاسم ليس في `Protected`. اسم القاعدة دائماً `ResourceLens block: <exe>` | لا يحذف ولا يعدّل قاعدة لا تبدأ بهذه البادئة |
 | `startup.set` `<hklm\|hklm32\|folderall> <entry> <0\|1>` | 5 | المصدر من الثلاثة فقط؛ `entry` موجود حالياً في ذلك المصدر؛ يكتب قيمة `StartupApproved` فقط | لا يحذف قيمة `Run` ولا ملفاً |
 | `tcp.close` `<localIp> <localPort> <remoteIp> <remotePort> <pid>` | 5 | عناوين IPv4 صالحة ومنافذ 1–65535؛ الصف موجود في جدول TCP بالـ PID نفسه؛ العملية المالكة في جلسة المستخدم نفسها وليست عملية نظام | لا اتصالات مستخدم آخر ولا جلسة 0 |
 | `smart.read` `<diskNumber> <replyPipe>` | 6 | الرقم 0–15؛ مشغّل القرص من القائمة المدمجة (القسم 16)؛ اسم الـ pipe بالنمط العشوائي المحدد | أوامر قراءة فقط؛ لا شيء لقرص مشغّله خارج القائمة |
 
-قائمة حماية الخدمات حُدِّدت في المرحلة 1 (القسم 9.8) وتُراجَع في 1-م و9-أمني وتُوسَّع في المرحلة 5 لنوع البدء. قاعدة «نفس المستخدم» مبنية منذ المرحلة 1 لـ `autostart.register` (`ElevatedHelper.IsDesktopUser`: مستخدم جلسة سطح المكتب من `WTSQuerySessionInformation` يساوي حساب العملية؛ وعند التعذّر تُعدّ «مستخدماً آخر»). عمليات الخدمات لا تحتاجها (الخدمات ليست لمستخدم بعينه، وخدمات المستخدمين مرفوضة أصلاً). سلوكها الفعلي عند الرفع بحساب آخر «غير مُتحقَّق» (لا حساب ثانٍ على جهاز الاختبار).
+قائمة حماية الخدمات حُدِّدت في المرحلة 1 (القسم 9.8) وتُراجَع في 1-م و9-أمني وتُوسَّع في المرحلة 5 لنوع البدء. قاعدة «نفس المستخدم» مبنية منذ المرحلة 1، وتنطبق اليوم على `autostart.unregister` (كانت لـ `autostart.register` قبل حذفه) (`ElevatedHelper.IsDesktopUser`: مستخدم جلسة سطح المكتب من `WTSQuerySessionInformation` يساوي حساب العملية؛ وعند التعذّر تُعدّ «مستخدماً آخر»). عمليات الخدمات لا تحتاجها (الخدمات ليست لمستخدم بعينه، وخدمات المستخدمين مرفوضة أصلاً). سلوكها الفعلي عند الرفع بحساب آخر «غير مُتحقَّق» (لا حساب ثانٍ على جهاز الاختبار).
 
-`--register-task` و`--unregister-task` **حُذفا** في المرحلة 1 وصارا صفّين في الجدول (انحراف عن هذا القسم قبل البناء؛ السبب في `PROGRESS.md`).
+`--register-task` و`--unregister-task` **حُذفا** في المرحلة 1 وصارا صفّين في الجدول (انحراف عن هذا القسم قبل البناء؛ السبب في `PROGRESS.md`). ثم حُذف `autostart.register` في مراجعة 1-م.
 
 ### 9.5 النتيجة
 
@@ -239,7 +245,7 @@ ResourceLens.exe --elevated-op <op> [<arg> ...]
 
 الترتيب داخل `ElevatedHelper.Execute` (مبني): (1) تحليل اسم العملية وعدد المعاملات وأنماطها — فحص نصي بحت بلا أي أثر (10 أو 11)؛ (2) فحص الرفع (12)؛ (3) «نفس المستخدم» حيث يلزم (16)، ثم التحقق مقابل حالة النظام وقوائم الحماية (13 أو 14)؛ (4) التنفيذ. بهذا الترتيب يثبت `--selftest` غير المرفوع الرموز 10 و11 و12 بعمليات أبناء حقيقية، و13 و14 بالتشغيل الجاف، ويبقى لـ `--selftest-admin` ما بعدها.
 
-يرفض: أي عملية خارج الجدول؛ معامل زائد أو ناقص أو لا يطابق نمطه؛ التشغيل بلا رفع (يخرج بـ 12 دون أن ينظر في النظام)؛ أي إجراء ثانٍ؛ أي قراءة لملفات المستخدم أو لإعداداته. مؤقت (`System.Threading.Timer`) ينهي العملية بالرمز 15 بعد 50 ثانية. لا ينشئ نافذة ولا حلقة رسائل. الملف الوحيد الذي يكتبه: تعريف المهمة المؤقت في `%SystemRoot%\Temp` لعملية `autostart.register` (لا يملكه المستخدم، ويُحذف بعد الاستيراد).
+يرفض: أي عملية خارج الجدول؛ معامل زائد أو ناقص أو لا يطابق نمطه؛ التشغيل بلا رفع (يخرج بـ 12 دون أن ينظر في النظام)؛ أي إجراء ثانٍ؛ أي قراءة لملفات المستخدم أو لإعداداته. مؤقت (`System.Threading.Timer`) ينهي العملية بالرمز 15 بعد 50 ثانية. لا ينشئ نافذة ولا حلقة رسائل. لا يكتب أي ملف (كان يكتب تعريف المهمة المؤقت في `%SystemRoot%\Temp` لـ `autostart.register` قبل حذفها في 1-م).
 
 فحوص المساعد لا تعتمد على فحص الطرف غير المرفوع: التشغيل الجاف في `ElevatedClient` لراحة المستخدم فقط (لا طلب UAC لما سيُرفض)، والمساعد يعيد كل خطوة بنفسه.
 
@@ -247,8 +253,9 @@ ResourceLens.exe --elevated-op <op> [<arg> ...]
 
 ### 9.7 حدود معروفة (تُعرض على المستخدم — س8)
 
-- طلب UAC يظهر بالاسم نفسه سواء شغّل المساعدَ التطبيقُ أم برنامج آخر تحت الحساب نفسه. الحماية هنا أن القائمة مغلقة ومحدودة الأثر، لا أن المتصل موثوق. ويشمل ذلك `autostart.register`: برنامج آخر يستطيع طلبه، فإن وافق المستخدم على UAC صارت المهمة المرفوعة (البند التالي) قائمة.
-- الملف التنفيذي مثبَّت في مجلد يكتب فيه حساب المستخدم (`%LOCALAPPDATA%\Programs\ResourceLens`). برنامج تحت الحساب نفسه يستطيع استبداله قبل طلب UAC. هذا قائم اليوم مع `RestartElevated` ومع المهمة المرفوعة (التي تعمل عند كل دخول بلا طلب). التوقيع (المرحلة 8) يجعل الاستبدال ظاهراً في طلب UAC لكنه لا يمنعه. **قرار المستخدم (س8): يُوثَّق ولا يُغيَّر مكان التثبيت**؛ ونص خيار «البدء مع Windows كمسؤول» يحمل منذ المرحلة 1 تحذيراً بالعربية والإنجليزية (`set.elevatedWarn` في `ui/i18n.js`).
+- طلب UAC يظهر بالاسم نفسه سواء شغّل المساعدَ التطبيقُ أم برنامج آخر تحت الحساب نفسه. الحماية هنا أن القائمة مغلقة ومحدودة الأثر، لا أن المتصل موثوق. بعد حذف `autostart.register` (1-م) لم يبقَ في الجدول ما ينشئ شيئاً يعمل مرفوعاً فيما بعد: أقصى ما يطلبه برنامج آخر، بعد موافقة المستخدم، تشغيل خدمة مسموحة أو إيقافها، أو حذف مهمة 1.4.x القديمة لهذا الحساب.
+- الملف التنفيذي مثبَّت في مجلد يكتب فيه حساب المستخدم (`%LOCALAPPDATA%\Programs\ResourceLens`). برنامج تحت الحساب نفسه يستطيع استبداله قبل طلب UAC، وهذا قائم مع `RestartElevated` ومع كل طلب للمساعد. التوقيع (المرحلة 8) يجعل الاستبدال ظاهراً في طلب UAC لكنه لا يمنعه. **قرار المستخدم (س8): يُوثَّق ولا يُغيَّر مكان التثبيت.** والحالة الأخطر، مهمة الدخول المرفوعة التي كانت تشغّل هذا الملف عند كل دخول بلا طلب، **أُزيلت** بقرار المستخدم (2026-12-09، F1): لم يعد ResourceLens ينشئها، ومهمة تركها 1.4.x تُعرض إزالتها (القسم 12). (التحذير `set.elevatedWarn` الذي أُضيف في المرحلة 1 حُذف مع الخيار.)
+- بيئة وقت التشغيل .NET قبل `Main`: الخطر المتبقي في 9.3.
 - النشر بـ `IncludeNativeLibrariesForSelfExtract=true`: عند كل تشغيل، ومنه المساعد المرفوع، يستخرج المضيف `e_sqlite3.dll` و`WebView2Loader.dll` إلى `%TEMP%\.net\ResourceLens\<hash>\`، وهو مجلد يكتب فيه المستخدم (شوهد على جهاز الاختبار). المساعد لا يستدعي SQLite ولا WebView2 فلا يحمّلهما، لكن هذا يستحق نظر المراجع (1-م).
 
 ### 9.8 سياسة الخدمات (مبنية — `ServicePolicy.Evaluate`)
@@ -261,20 +268,24 @@ ResourceLens.exe --elevated-op <op> [<arg> ...]
 | ليست خدمة Win32 (مشغّل) | لا شيء | `not-win32` |
 | `LaunchProtected ≠ 0` أو تعذّرت قراءته | لا إيقاف | `protected`: Windows يشغّلها عملية محمية (مكافحة البرمجيات الخبيثة وخدمات نظام) |
 | قائمة الخدمات الأساسية (`RpcSs`، `DcomLaunch`، `LSM`، `Power`، `PlugPlay`، `BrokerInfrastructure`، `ProfSvc`، `UserManager`، `gpsvc`، `Schedule`، `StateRepository`، `Winmgmt`، `TrustedInstaller`… 21 اسماً) | لا إيقاف | `critical`: إيقافها يُسقط الجلسة أو الدخول أو قدرة Windows على صيانة نفسه |
-| قائمة الأمن (`mpssvc`، `BFE`، `WinDefend`، `WdNisSvc`، `Sense`، `SecurityHealthService`، `wscsvc`، `EventLog`، `SamSs`، `KeyIso`، `VaultSvc`، `CryptSvc`، `AppIDSvc`، `Sysmon`… 22 اسماً) | لا إيقاف | `security`: إطفاء الحماية أو التدقيق لا يكون بنقرة خلف طلب UAC باسم ResourceLens |
+| قائمة الأمن (`mpssvc`، `BFE`، `WinDefend`، `WdNisSvc`، `Sense`، `MDCoreSvc`، `SecurityHealthService`، `wscsvc`، `EventLog`، `SamSs`، `KeyIso`، `VaultSvc`، `CryptSvc`، `AppIDSvc`، `Sysmon`… ومنذ 1-م `BDESVC` و`TBS` (BitLocker وTPM) و`IKEEXT` و`PolicyAgent` (IPsec): 26 اسماً) | لا إيقاف | `security`: إطفاء الحماية أو التدقيق لا يكون بنقرة خلف طلب UAC باسم ResourceLens |
+| (1-م) عمليتها المضيفة برنامج حماية مسجَّل في Windows Security Center (‏WMI `root\SecurityCenter2`: `AntiVirusProduct` و`AntiSpywareProduct` و`FirewallProduct`، الحقلان `pathToSignedProductExe` و`pathToSignedReportingExe`): الملف نفسه، أو أي ملف في مجلده إن كان مجلداً خاصاً بالمنتج (لا جذر قرص، ولا تحت Windows، ولا Program Files أو ProgramData نفسهما). المتغيرات في المسار تُفك من قائمة مجلدات معروفة فقط؛ غيرها لا يطابق شيئاً. النتيجة مخبأة 30 ثانية، ومهلة الاستعلام 5 ثوانٍ؛ تعذّره = قائمة فارغة (تبقى القوائم بالاسم) | لا إيقاف | `security` |
+| (1-م) قائمة الصيانة (`wuauserv`، `UsoSvc`، `WaaSMedicSvc`، `BITS`، `DoSvc`، `InstallService`، `msiserver`، `VSS`، `swprv`، `wbengine`، `SDRSVC`، `fhsvc`، `W32Time`: 13 اسماً) | لا إيقاف | `servicing`: إيقافها في منتصف عمل يترك تحديثاً أو تثبيتاً أو نسخة احتياطية ناقصة، أو الساعة خاطئة (الشهادات وKerberos والسجلات تعتمد عليها) |
+| (1-م) تعمل، ومسار عمليتها المضيفة لا يُقرأ، والقارئ مرفوع | لا إيقاف | `unverified`: لا يُعرف ما الذي سيتوقف معها، فالقرار «لا» (fail-closed). في قائمة الصفحة والتشغيل الجاف غير المرفوعين يُؤجَّل القرار إلى المساعد (`ServiceHost.Deferred`): 121 من 129 عملية مضيفة لخدمات عاملة لا تُقرأ بلا رفع على جهاز الاختبار. للحالة المؤجَّلة لا تُجرَّب المحاولة المباشرة بصلاحيات المستخدم للإيقاف وإعادة التشغيل (رمز `ACCESS_DENIED` يحوّلها إلى المساعد الذي يقرأ المضيف ويقرر) |
 | مستضافة في `lsass.exe` أو `services.exe` أو `wininit.exe` أو `winlogon.exe` أو `csrss.exe` أو `smss.exe` | لا إيقاف | `critical` |
 | تعمل ولا تقبل `SERVICE_ACCEPT_STOP` | لا إيقاف | `not-stoppable` |
 | نوع البدء «معطّل» | لا تشغيل | `disabled`: يحتاج تغيير نوع البدء (المرحلة 5) |
-| قائمة الوصول عن بُعد (`RemoteRegistry`، `WinRM`، `sshd`، `TermService`، `SessionEnv`، `UmRdpService`، `RemoteAccess`، `SharedAccess`، `TlntSvr`، `W3SVC`، `FTPSVC`) | لا تشغيل | `exposes`: تشغيلها يفتح الجهاز للشبكة |
+| قائمة الوصول عن بُعد (`RemoteRegistry`، `WinRM`، `sshd`، `TermService`، `SessionEnv`، `UmRdpService`، `RemoteAccess`، `SharedAccess`، `TlntSvr`، `W3SVC`، `FTPSVC`؛ ومنذ 1-م: `LanmanServer`، `WebClient`، `upnphost`، `SSDPSRV`، `FDResPub`، `fdPHost`، `RasAuto`، `SNMP`، `SNMPTrap`، `WMPNetworkSvc`، `icssvc`، `p2psvc`، `p2pimsvc`، `PNRPsvc`، `PNRPAutoReg`، `simptcp`، `LPDSVC`، `iprip`)، و(1-م) وكلاء الوصول والإدارة عن بُعد من طرف ثالث ببادئة الاسم (`TeamViewer`، `AnyDesk`، `RustDesk`، `SplashtopRemoteService`، `chromoting`، `LogMeIn`، `uvnc_service`، `tvnserver`، `Parsec`، `AteraAgent`، `NinjaRMMAgent`، `Mesh Agent`، `ScreenConnect Client`… 23 بادئة) | لا تشغيل | `exposes`: تشغيلها يفتح الجهاز للشبكة |
 | غير ذلك | مسموح | — |
 
-القوائم اجتهاد مكتوب في الكود، لا قائمة من Microsoft. خدمات الحماية من طرف ثالث غير المحمية بـ `LaunchProtected` ولا المذكورة بالاسم غير مشمولة (تُراجَع في 1-م). على جهاز الاختبار (297 خدمة): التشغيل متاح لـ 262 والإيقاف لـ 225، و24 خدمة لكل مستخدم مرفوضة.
+ترتيب قرار الإيقاف: `protected` ← `critical` ← `security` (بالاسم أو برنامج حماية) ← `servicing` ← `unverified` ← المضيف الحرج ← `not-stoppable`. القوائم اجتهاد مكتوب في الكود، لا قائمة من Microsoft. إيقاف `Spooler` و`iphlpsvc` و`LanmanServer` مسموح عمداً: إيقافها يقلل التعرض ولا يُسقط حماية. ما بقي (1-م): خدمة حماية من طرف ثالث غير محمية بـ `LaunchProtected` وغير مسجّلة في Security Center وغير مذكورة بالاسم يمكن إيقافها بعد UAC؛ وبادئات الوكلاء لا تعرف وكيلاً غيّر اسمه. على جهاز الاختبار (297 خدمة، غير مرفوع): قبل 1-م التشغيل متاح لـ 262 والإيقاف لـ 224؛ بعدها التشغيل لـ 252 والإيقاف لـ 210–211، منها 84–87 يقرر فيها المساعد المرفوع لأن مضيفها لا يُقرأ بلا رفع (العدد يتغير مع الخدمات العاملة بين تشغيل وآخر)؛ و24 خدمة لكل مستخدم مرفوضة. العدد كما يراه المساعد مرفوعاً يطبعه `--selftest-admin` («غير مُتحقَّق»).
 
 ## 10. تقييد التنقل في WebView2 (المرحلة 1) — مبني
 
 في `MainForm.InitAsync` قبل `Navigate`:
 
-- `MainForm.IsOwnPage(uri)`: `Uri.TryCreate` مطلق، المخطط `https`، المنفذ الافتراضي، بلا userinfo، والمضيف يساوي `resourcelens.app` (بلا حساسية لحالة الأحرف، بعد التحليل لا `StartsWith`).
+- **المضيف منذ مراجعة 1-م (F7): `resourcelens.example`** (`MainForm.Host`). `.app` نطاق علوي حقيقي، و`resourcelens.app` اسم يمكن لأي أحد تسجيله؛ `.example` محجوز (RFC 2606) فلا يكون أبداً موقعاً حقيقياً. الفلتر `AddWebResourceRequestedFilter("https://resourcelens.example/*", All, CoreWebView2WebResourceRequestSourceKinds.All)` بثلاثة معاملات حتى تصل إلى `OnResource` طلبات العمّال (workers) أيضاً؛ وعلى WebView2 لا يعرف هذه الصيغة يُرجع إلى صيغة المعاملين (سطر في السجل). `--selftest` (مجموعة `inputs`) يفحص أن لا ملف واجهة مضمَّناً يذكر المضيف، القديم أو الجديد: الصفحة تصل إلى ملفاتها بعناوين نسبية فقط. نتيجة جانبية: الأصل تغيّر، فما في `localStorage` لأصل `resourcelens.app` لا يُقرأ. الوحيد فيه `rl.span` (مدى العرض في «نظرة عامة») فيعود مرة واحدة إلى الافتراضي؛ الإعدادات كلها في `settings.json` لا في المتصفح.
+- `MainForm.IsOwnPage(uri)`: `Uri.TryCreate` مطلق، المخطط `https`، المنفذ الافتراضي، بلا userinfo، والمضيف يساوي `MainForm.Host` (بلا حساسية لحالة الأحرف، بعد التحليل لا `StartsWith`).
 - `core.NavigationStarting` و`core.FrameNavigationStarting`: غير صفحة التطبيق `e.Cancel = true`. يشمل `about:blank` و`data:` و`file:` و`javascript:` وأي `http(s)` آخر.
 - `NewWindowRequested` يبقى ملغى (`e.Handled = true` بلا نافذة)؛ `DownloadStarting` ملغى؛ `PermissionRequested` مرفوض دائماً (كاميرا، ميكروفون، موقع، حافظة…).
 - `AreHostObjectsAllowed = false`، `IsGeneralAutofillEnabled = false`، `IsPasswordAutosaveEnabled = false`.
@@ -283,7 +294,7 @@ ResourceLens.exe --elevated-op <op> [<arg> ...]
 - **Content-Security-Policy** على كل استجابة من `OnResource` (مع `X-Content-Type-Options: nosniff`): `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'`. لا سكربت مضمّن ولا `eval` ولا معالج أحداث في السمات ولا طلب لمضيف آخر. لذلك استُبدلت سمتا `onerror` في `ui/app.js` بسمة `data-ph` ومستمع مفوَّض. (`style-src 'unsafe-inline'` باقٍ لأن الواجهة تستعمل سمات `style` كثيراً.)
 - الروابط الخارجية الشرعية تبقى خارج WebView2 عبر `Process.Start` من C#: بحث Bing، صفحة تنزيل WebView2، وفتح المجلدات بـ `explorer.exe` (مسار ملف محلي فقط، `IconUtil.IsLocalFile`).
 - أصل خادم التطوير غير مسموح في WebView2، خلافاً لنص المهمة: في وضع `--devserver` (Debug فقط) لا تحمّل النافذة الخادم أصلاً؛ الواجهة تعمل في متصفح عادي على `localhost:5178` ولا تمر بـ WebView2، فلا حاجة لاستثناء.
-- الاختبار في `AppCheck` (`LeaveTheApp`): 18 محاولة خروج (منها `location.href`/`assign`/`replace`، `about:blank`، `data:`، `file:`، `window.open`، رابط بـ `target=_blank`، نموذج POST، `meta refresh`، إطار، سكربت خارجي، سكربت مضمّن، معالج في سمة، صورة وطلب `fetch` لمضيف آخر، و`eval`/`new Function` من `setTimeout`) ثم التأكد أن الصفحة ما زالت `https://resourcelens.app/index.html` وأن مخالفات CSP سُجّلت.
+- الاختبار في `AppCheck` (`LeaveTheApp`): 18 محاولة خروج (منها `location.href`/`assign`/`replace`، `about:blank`، `data:`، `file:`، `window.open`، رابط بـ `target=_blank`، نموذج POST، `meta refresh`، إطار، سكربت خارجي، سكربت مضمّن، معالج في سمة، صورة وطلب `fetch` لمضيف آخر، و`eval`/`new Function` من `setTimeout`) ثم التأكد أن الصفحة ما زالت `https://resourcelens.example/index.html` وأن مخالفات CSP سُجّلت.
 
 ## 11. النسخة الاحتياطية قبل الترحيل (المرحلة 1) — مبني
 
@@ -297,6 +308,7 @@ ResourceLens.exe --elevated-op <op> [<arg> ...]
 - شرط المساحة: حجم الملف مع `-wal` + 128 MB. ثم الترحيل في **معاملة واحدة** مع ختم الرقم.
 - **بلا نسخة لا تغيير**: إن تعذّرت النسخة (لا مساحة، تعذّرت الكتابة، فشل الفحص) أو فشل الترحيل نفسه، يبقى الملف كما كان. إن كان يمكن التسجيل فيه كما هو (مثل v3) يستمر التطبيق ويُعلم المستخدم ببالون ويُعاد المحاولة في التشغيل التالي؛ وإلا (v1/v2) يُرمى `StoreUpgradeException` ويعرض `Program.Main` رسالة واضحة بالعربية أو الإنجليزية ويخرج بالرمز 3 دون أن يسجّل.
 - الاحتفاظ: **أحدث نسختين** (`KeepBackups = 2`، شاملةً الجديدة)، لأن نسخة ما قبل ترقية معيبة يجب أن تبقى بعد الترقية التي تصلحها. التقليم أيضاً بعد ترحيل فاشل، حتى لا يملأ تشغيلٌ يفشل كل مرة القرصَ بالنسخ. تُعرض في بطاقة «البيانات» باسمها وتاريخها وحجمها ورقم مخططها، مع حذف بتأكيد؛ `backupDelete` يقبل اسماً يطابق النمط تماماً فقط.
+- **منذ مراجعة 1-م (F6):** `Prune(dir, keep)` لا يحذف النسخة التي صُنعت للتو أبداً (تُستثنى ويُبقى معها `KeepBackups − 1` من غيرها)، حتى لو حملت نسخة أقدم تاريخاً أحدث في اسمها (ساعة الجهاز تغيّرت). الترتيب بوقت الكتابة في نظام الملفات ثم الاسم، لا بالتاريخ في الاسم. النمط صارم: `^history\.backup-v([0-9]{1,4})-([0-9]{8}-[0-9]{6})\.db\z` (أرقام ASCII فقط، لا سطر جديد في آخر الاسم)، ورقم المخطط بـ `int.TryParse(…, NumberStyles.None, InvariantCulture)`؛ اسم لا يطابق لا يُعدّ نسخة فلا يُعرض ولا يُحذف، وملف لا يُقرأ تاريخه يُتخطّى وحده. سبب فشل النسخة من رمز SQLite: 13 = `no-space`، و11/26 = `corrupt` (الملف الأصلي تالف؛ رسالة الترقية المحجوبة تنصح بنقل `history.db` جانباً)، وغيرهما `write-failed`.
 - `features.db` **لا** يُنسخ (انحراف عن الاقتراح السابق): مخططه ليس جزءاً من هذا المسار؛ كل وحدة تنشئ جداولها بـ `IF NOT EXISTS`، وتلفه يُعالَج بتنحيته.
 - بدء التشغيل: فتح `Store` صار على خيط عامل وأيقونة الدرج قبله (القسم 2)، ونافذة `StartupNotice` تظهر إن تجاوز الفتح ثانيتين. على بيانات بالحجم الحقيقي استغرقت النسخة مع فحصها نحو 1.5–1.8 ثانية والترحيل 39–60 ms.
 
@@ -306,9 +318,9 @@ ResourceLens.exe --elevated-op <op> [<arg> ...]
 |---|---|---|
 | ACPI اختياري | `AcpiThermal` بثلاث حالات: `null` = تلقائي (مغلق إن وُجدت بطارية)، `true`، `false`. `Native.HasBattery` (`GetSystemPowerStatus`؛ «لا بطارية» فقط عند `BatteryFlag & 128`، و«غير معروف» يُعدّ بطارية). `Sensors.AcpiWanted` يقرر، والعداد يُضاف فقط عند التفعيل. `SensorHub.Configure(enabled, acpi)` يعيد إنشاء `Sensors` عند التغيير. **المرقّون (س5):** `AcpiNotice` (0 لم يُقيَّم، 1 بانتظار الجواب، 2 انتهى): يُقيَّم مرة واحدة؛ إن لم يكن الإعداد محدداً وفي الجهاز بطارية، ومرّت 180 ثانية و12 قراءة بلا حرارة معالج من أي مصدر، وفي `sys` قيم `cpu_temp` سابقة، يظهر بالون وحوار لمرة واحدة بزرّين (`acpiNoticeAnswer`) | `Sensors.cs`، `SensorHub.cs`، `AppSettings.cs`، `Native.cs`، `TrayApp.cs`، `Api.cs`، `ui/safety.js` |
 | استثناء العناوين | `TitleExcludedApps` (حتى 200 اسم، تُنظَّف في `Normalize` إلى اسم الملف التنفيذي). في `Collector.Sample` العنوان **لا يُقرأ أصلاً** إن كان التطبيق مستثنى أو العناوين مغلقة أو التسجيل موقوفاً؛ واللقطة الحية لا تعرض عنوان عملية لتطبيق مستثنى. العناوين المسجلة قبل الإضافة تبقى (مذكور في الواجهة) | `Collector.cs`، `AppSettings.cs`، `Api.cs` (`knownApps` للاقتراحات)، `ui/safety.js` |
-| إيقاف التسجيل مؤقتاً | `src/RecordingPause.cs`. `PausedUntil` في الإعدادات (‏Unix ms؛ 0 = يعمل؛ ‎-1 = حتى الاستئناف؛ المؤقت يُقيَّد بساعة في `Normalize` ويبقى بعد إعادة التشغيل). «حتى إعادة التشغيل» في الذاكرة فقط، ويمرره المثيل الذي يعيد تشغيل نفسه (المراقب، الإصلاح، التشغيل كمدير) بـ `--paused`. عدّاد `Epoch` يجعل العينة التي تعبر تغيّر الحالة لا تُخزَّن. أثناء الإيقاف: العينة تُؤخذ للعرض الحي، بلا `Store.Insert` ولا معرّفات تطبيقات جديدة ولا عناوين ولا أحداث؛ `Features.OnSample` يُستدعى مع `Recording=false`: `ModRules` يطبّق القواعد ولا يكتب سجل نشاطه، `ModNet` ينبّه ولا يكتب، `ModCounters` يجمع ولا يكتب. `saveSettings` من الصفحة لا يغيّر `PausedUntil` ولا `AcpiNotice` (يملكهما التطبيق) | `RecordingPause.cs`، `Collector.cs`، `Features.cs`، الوحدات الثلاث، `TrayApp.cs`، `Api.cs`، `ui/safety.js` |
+| إيقاف التسجيل مؤقتاً | `src/RecordingPause.cs`. `PausedUntil` في الإعدادات (‏Unix ms؛ 0 = يعمل؛ ‎-1 = حتى الاستئناف؛ المؤقت يُقيَّد بساعة في `Normalize` ويبقى بعد إعادة التشغيل). «حتى إعادة التشغيل» في الذاكرة فقط، ويمرره المثيل الذي يعيد تشغيل نفسه (المراقب، الإصلاح، التشغيل كمدير) بـ `--paused`. عدّاد `Epoch` يجعل العينة التي تعبر تغيّر الحالة لا تُخزَّن. أثناء الإيقاف: العينة تُؤخذ للعرض الحي، بلا `Store.Insert` ولا معرّفات تطبيقات جديدة ولا عناوين ولا أحداث؛ `Features.OnSample` يُستدعى مع `Recording=false`: `ModRules` يطبّق القواعد ولا يكتب سجل نشاطه، `ModNet` ينبّه ولا يكتب، `ModCounters` يجمع ولا يكتب. `saveSettings` من الصفحة لا يغيّر `PausedUntil` ولا `AcpiNotice` ولا `LegacyTaskNotice` (يملكها التطبيق). **منذ مراجعة 1-م (F5):** الحالة تُعاد قراءتها داخل العينة نفسها (عدّاد `Epoch` والإيقاف) قبل إنشاء معرّفات الأسماء، وقبل قراءة عنوان النافذة، وقبل `Persist`: إيقاف يُضغط في منتصف عينة يمنع تسجيلها، ولا يُقرأ عنوانٌ بعده | `RecordingPause.cs`، `Collector.cs`، `Features.cs`، الوحدات الثلاث، `TrayApp.cs`، `Api.cs`، `ui/safety.js` |
 | بدء التشغيل | القياس بعلامات `StartupTrace`: الأيقونة كانت تنتظر `quick_check` (نحو 0.8–1 ثانية على 161 MB). نُقل فتح `Store` إلى خيط عامل والأيقونة قبله. `Features.Start` لم يُنقل (القياس لم يُظهر حاجة) | `TrayApp.cs`، `Store.cs`، `StartupTrace.cs` |
-| تحذير مهمة الدخول المرفوعة (س8) | نص تحذير تحت خيار «البدء مع Windows كمسؤول» بالعربية والإنجليزية (`set.elevatedWarn`) | `ui/i18n.js`، `ui/app.js` |
+| تحذير مهمة الدخول المرفوعة (س8) | **استُبدل في مراجعة 1-م (F1، قرار المستخدم):** خيار «البدء مع Windows كمسؤول» وتحذيره (`set.elevated*`) أُزيلا من الإعدادات والنصوص و`saveSettings`. `Autostart.Apply` يضبط مفتاح Run فقط ولا يطلب UAC، و`Autostart.Repair` عند البدء يعيد مفتاح Run لمن كان اختار البدء كمسؤول. **مهمة 1.4.x المتبقية:** عند البدء (‏`TrayApp.CheckLegacyTask`، في الخلفية، قراءة فقط، وليس لمجلد بيانات اختباري) يُفحص `\ResourceLens` بـ `Autostart.FindLegacyTask` (لا شيء / مهمتنا / غيرها). أول مرة تُوجد فيها مهمتنا: `LegacyTaskNotice` = 1، بالون في الدرج، وحوار لمرة واحدة في النافذة (الآن أو عند فتحها) يشرح الخطر بإيجاز بزرّين: «إزالة مهمة البدء القديمة» (‏`legacyTaskRemove` ← `ElevatedClient.Run("autostart.unregister")`، طلب UAC واحد بنقرة المستخدم) و«ليس الآن» (‏`legacyTaskDismiss`)؛ كلاهما يجعل الحالة 2. وفي بطاقة «التشغيل مع ويندوز» صف بالزر نفسه ما دامت المهمة موجودة (‏`legacyTask`). مهمة باسم ResourceLens لا تطابق لا تُلمس (سطر في السجل). إلغاء التثبيت يحذف مفتاح Run ويزيل مهمتنا إن وُجدت (طلب UAC واحد ضمن إلغاء بدأه المستخدم؛ لو بقيت لشغّلت مرفوعاً أي ملف يوضع لاحقاً في ذلك المسار). لا شيء آخر يطلب UAC تلقائياً: البدء والإيقاف والشاشة العائمة والإشعارات و`saveSettings` لا تستدعي `ElevatedClient` أبداً (F4) | `Autostart.cs`، `AppSettings.cs`، `TrayApp.cs`، `Api.cs`، `MainForm.cs`، `Uninstaller.cs`، `ElevatedHelper.cs`، `ui/app.js`، `ui/i18n.js`، `ui/safety.js` |
 
 ## 13. إدارة العمليات (المرحلة 2) — تصميم
 
