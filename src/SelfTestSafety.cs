@@ -71,12 +71,15 @@ internal static partial class SelfTest
         var c = new Checks(sb, "inputs");
 
         // the window: only the app's own pages
-        c.That("own page", MainForm.IsOwnPage("https://resourcelens.app/index.html"));
-        c.That("own page, other case", MainForm.IsOwnPage("https://RESOURCELENS.APP/app.js"));
-        foreach (var uri in new[] { "http://resourcelens.app/", "https://resourcelens.app.example.com/", "https://example.com/?resourcelens.app",
-                     "https://example.com/#https://resourcelens.app/", "https://user@resourcelens.app/", "https://resourcelens.app:8443/",
-                     "https://resourcelens.app.", "about:blank", "about:srcdoc", "data:text/html,x", "file:///C:/x.html", "javascript:alert(1)",
-                     "blob:https://resourcelens.app/1", "edge://settings", "ms-settings:", "//resourcelens.app/", "index.html", "" })
+        c.That("own page", MainForm.IsOwnPage($"https://{MainForm.Host}/index.html"));
+        c.That("the page's host is under a reserved domain", MainForm.Host.EndsWith(".example", StringComparison.Ordinal));
+        c.That("the old host is not the page's any more", !MainForm.IsOwnPage("https://resourcelens.app/index.html"));
+        c.That("own page, other case", MainForm.IsOwnPage("https://RESOURCELENS.EXAMPLE/app.js"));
+        foreach (var uri in new[] { "http://resourcelens.example/", "https://resourcelens.example.com/", "https://example.com/?resourcelens.example",
+                     "https://example.com/#https://resourcelens.example/", "https://user@resourcelens.example/", "https://resourcelens.example:8443/",
+                     "https://resourcelens.example.", "about:blank", "about:srcdoc", "data:text/html,x", "file:///C:/x.html", "javascript:alert(1)",
+                     "blob:https://resourcelens.example/1", "edge://settings", "ms-settings:", "//resourcelens.example/", "index.html", "",
+                     "https://resourcelens.app/", "https://resourcelens.example.app/" })
             c.That("foreign address refused: " + uri, !MainForm.IsOwnPage(uri));
         c.That("null address refused", !MainForm.IsOwnPage(null));
 
@@ -209,6 +212,62 @@ internal static partial class SelfTest
         c.That("known operations", ElevatedHelper.IsKnown("service.start") && ElevatedHelper.IsKnown("service.stop") && ElevatedHelper.IsKnown("service.restart")
             && ElevatedHelper.IsKnown("autostart.register") && ElevatedHelper.IsKnown("autostart.unregister") && !ElevatedHelper.IsKnown("service.delete"));
 
+        // An elevated start: what it refuses on its command line (decided before anything else in Main).
+        foreach (var (args, refused) in new (string[], string?)[]
+                 {
+                     (["--check=C:\\x\\report.txt"], "--check"), (["--background", "--check-size=1280x800"], "--check-size"), (["--shots"], "--shots"),
+                     (["--startup-trace=C:\\Windows\\x.txt"], "--startup-trace"), (["--selftest"], "--selftest"), (["--bench"], "--bench"),
+                     (["--probe-sensors", "--acpi=on"], "--probe-sensors"), (["--acpi=off"], "--acpi"), (["--devserver"], "--devserver"),
+                     (["--CHECK=x"], "--check"),
+                     (["--selftest-admin", "--test-service=wmiApSrv"], null), (["--background"], null), (["--background", "--wait-previous", RecordingPause.CarryOverSwitch], null),
+                     (["--exit"], null), (["--uninstall", "--quiet"], null), (["--restarted"], null), ([], null),
+                 })
+            c.That($"elevated start: [{string.Join(' ', args)}] -> {refused ?? "accepted"}", ElevatedStart.RefusedSwitch(args) == refused);
+
+        // The elevated report write: a new file exactly where it was meant to be, never through a link.
+        string wdir = Path.Combine(Path.GetTempPath(), "rl-selftest-write-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(wdir, "real"));
+            string target = Path.Combine(wdir, "report.txt");
+            File.WriteAllText(target, "left by someone else");
+            c.That("report write: replaces what was there", ElevatedStart.WriteNewFile(target, "new") && File.ReadAllText(target) == "new");
+            // a junction (no privilege needed to make one) that would send the write elsewhere
+            string junction = Path.Combine(wdir, "via");
+            using (var mk = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"))
+            {
+                ArgumentList = { "/d", "/c", "mklink", "/J", junction, Path.Combine(wdir, "real") }, CreateNoWindow = true, UseShellExecute = false,
+                RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = Path.GetTempPath(),
+            }))
+                mk?.WaitForExit(10_000);
+            if (Directory.Exists(junction))
+            {
+                bool written = ElevatedStart.WriteNewFile(Path.Combine(junction, "report.txt"), "x");
+                c.That("report write: refused through a junction, nothing left behind", !written && !File.Exists(Path.Combine(wdir, "real", "report.txt")));
+            }
+            else sb.AppendLine("  report write through a junction: not tested (the junction could not be made)");
+        }
+        catch (Exception ex) { c.That("report write: no exception", false, ex.Message); }
+        finally
+        {
+            // a file deleted through its handle disappears a moment later: try again once
+            for (int i = 0; i < 2 && Directory.Exists(wdir); i++)
+                try { Directory.Delete(wdir, true); } catch { Thread.Sleep(300); }
+        }
+
+        // Whose logon task it is: read from the task's definition, and anything unclear is not ours.
+        string me = System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value;
+        static string TaskXml(params string[] ids) => "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task><Principals>"
+            + string.Concat(ids.Select((id, i) => $"<Principal id=\"P{i}\"><UserId>{id}</UserId><RunLevel>HighestAvailable</RunLevel></Principal>"))
+            + "</Principals></Task>";
+        c.That("logon task: this account's SID is ours", Autostart.PrincipalIsCurrentUser(TaskXml(me)));
+        c.That("logon task: this account's name is ours", Autostart.PrincipalIsCurrentUser(TaskXml($"{Environment.UserDomainName}\\{Environment.UserName}")));
+        c.That("logon task: SYSTEM is not ours", !Autostart.PrincipalIsCurrentUser(TaskXml("S-1-5-18")));
+        c.That("logon task: another account is not ours", !Autostart.PrincipalIsCurrentUser(TaskXml("S-1-5-21-1-2-3-1001")));
+        c.That("logon task: two principals are not ours", !Autostart.PrincipalIsCurrentUser(TaskXml(me, "S-1-5-18")));
+        c.That("logon task: an unknown name is not ours", !Autostart.PrincipalIsCurrentUser(TaskXml("ResourceLensNoSuchAccount\\nobody")));
+        c.That("logon task: no principal is not ours", !Autostart.PrincipalIsCurrentUser("<Task><Principals></Principals></Task>") && !Autostart.PrincipalIsCurrentUser(""));
+
         // Dry runs against this PC's services: validated to the end, never acted on.
         c.Code("missing service", Dry("service.stop", NoSuchService), ElevatedHelper.Gone);
         c.Code("stop RpcSs", Dry("service.stop", "RpcSs"), ElevatedHelper.Protected);
@@ -220,7 +279,7 @@ internal static partial class SelfTest
         c.Code("stop Defender", Dry("service.stop", "WinDefend"), ElevatedHelper.Protected, ElevatedHelper.Gone);
         c.Code("start RemoteRegistry", Dry("service.start", "RemoteRegistry"), ElevatedHelper.Protected, ElevatedHelper.Gone);
 
-        int total = 0, startOk = 0, stopOk = 0, perUser = 0;
+        int total = 0, startOk = 0, stopOk = 0, perUser = 0, deferred = 0;
         var odd = new List<string>();
         foreach (var s in ServiceOps.Enumerate() ?? new())
         {
@@ -228,7 +287,7 @@ internal static partial class SelfTest
             if (!ServicePolicy.NameLooksValid(s.Name)) { odd.Add($"{s.Name}: name not accepted"); continue; }
             int a = Dry("service.start", s.Name), b = Dry("service.stop", s.Name);
             if (a == ElevatedHelper.Ok) startOk++;
-            if (b == ElevatedHelper.Ok) stopOk++;
+            if (b == ElevatedHelper.Ok) { stopOk++; if (ServiceOps.Host(s.Pid).Deferred) deferred++; }
             bool expected = a is ElevatedHelper.Ok or ElevatedHelper.Protected or ElevatedHelper.Gone && b is ElevatedHelper.Ok or ElevatedHelper.Protected or ElevatedHelper.Gone;
             if (!expected) odd.Add($"{s.Name}: start {a}, stop {b}");
             if ((s.Type & 0xC0) != 0)
@@ -242,8 +301,9 @@ internal static partial class SelfTest
 
         // The policy itself, on made-up services.
         const uint win32Own = 0x10, running = 4, stopped = 1, acceptStop = 1;
-        ServiceVerdict V(string name, uint type = win32Own, uint state = running, uint accepted = acceptStop, int startType = 3, int? prot = 0, string? host = "svchost.exe")
-            => ServicePolicy.Evaluate(name, type, state, accepted, startType, prot, host);
+        const string svchost = @"C:\Windows\System32\svchost.exe";
+        ServiceVerdict V(string name, uint type = win32Own, uint state = running, uint accepted = acceptStop, int startType = 3, int? prot = 0, ServiceHost? host = null)
+            => ServicePolicy.Evaluate(name, type, state, accepted, startType, prot, host ?? new ServiceHost(1234, svchost));
         c.That("ordinary service", V("Ordinary") is { CanStart: true, CanStop: true });
         c.That("shared-process service", V("Ordinary", type: 0x20) is { CanStart: true, CanStop: true });
         c.That("per-user template", V("Ordinary", type: 0x60) is { StartRefusal: "per-user", StopRefusal: "per-user" });
@@ -256,7 +316,33 @@ internal static partial class SelfTest
         c.That("protection unknown", V("Ordinary", prot: null) is { StopRefusal: "protected" });
         c.That("critical service", V("DcomLaunch") is { CanStart: true, StopRefusal: "critical" });
         c.That("security service", V("mpssvc") is { CanStart: true, StopRefusal: "security" });
-        c.That("service inside lsass", V("Ordinary", host: "lsass.exe") is { StopRefusal: "critical" });
+        c.That("service inside lsass", V("Ordinary", host: new(700, @"C:\Windows\System32\lsass.exe")) is { StopRefusal: "critical" });
+        c.That("host unreadable where the action is taken: refused", V("Ordinary", host: new(1234, null)) is { CanStart: true, StopRefusal: "unverified" });
+        c.That("host unreadable without rights: left to the helper", V("Ordinary", host: new(1234, null, Deferred: true)) is { CanStop: true });
+        c.That("lsass behind an unreadable host is still caught by the helper", V("Ordinary", host: new(700, null)) is { StopRefusal: "unverified" });
+        c.That("not running: no host needed", V("Ordinary", state: stopped, host: new(0, null)) is { CanStart: true, CanStop: true });
+        c.That("Security Center product", V("AcmeAvService", host: new(900, @"C:\Program Files\Acme AV\avsvc.exe", SecurityProduct: true)) is { CanStart: true, StopRefusal: "security" });
+        foreach (var name in new[] { "BDESVC", "TBS", "IKEEXT", "PolicyAgent" })
+            c.That($"security service {name}", V(name) is { StopRefusal: "security" });
+        foreach (var name in new[] { "wuauserv", "UsoSvc", "WaaSMedicSvc", "BITS", "DoSvc", "InstallService", "msiserver", "VSS", "swprv", "wbengine", "SDRSVC", "fhsvc", "W32Time" })
+            c.That($"servicing service {name}", V(name) is { CanStart: true, StopRefusal: "servicing" });
+        foreach (var name in new[] { "WebClient", "upnphost", "SSDPSRV", "FDResPub", "fdPHost", "RasAuto", "SNMP", "SNMPTrap", "LanmanServer",
+                     "TeamViewer", "TeamViewer15", "AnyDesk", "ScreenConnect Client (1a2b3c)", "Mesh Agent", "NinjaRMMAgent", "chromoting" })
+            c.That($"exposing service {name}", V(name, state: stopped) is { StartRefusal: "exposes", CanStop: true });
+        foreach (var name in new[] { "Spooler", "iphlpsvc", "LanmanServer" })
+            c.That($"stopping {name} stays possible (it exposes less)", V(name) is { CanStop: true });
+
+        // Which product folders count: a registered product's own folder, never a shared one.
+        string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        string[] products = { Path.Combine(pf, "Acme AV", "avui.exe"), Path.Combine(win, "System32", "acmehook.exe"), Path.Combine(pf, "loose.exe") };
+        c.That("product: the registered exe", SecurityProducts.Matches(Path.Combine(pf, "Acme AV", "avui.exe"), products));
+        c.That("product: beside it in its own folder", SecurityProducts.Matches(Path.Combine(pf, "Acme AV", "avsvc.exe"), products));
+        c.That("product: not every exe in System32", !SecurityProducts.Matches(Path.Combine(win, "System32", "svchost.exe"), products));
+        c.That("product: not every exe in Program Files", !SecurityProducts.Matches(Path.Combine(pf, "other.exe"), products));
+        c.That("product: another folder", !SecurityProducts.Matches(Path.Combine(pf, "Acme AVX", "avsvc.exe"), products));
+        c.That("product path: known folders only", SecurityProducts.Expand("%ProgramFiles%\\Acme\\a.exe") == Path.Combine(pf, "Acme", "a.exe")
+            && SecurityProducts.Expand("windowsdefender://") is null && SecurityProducts.Expand("%USERPROFILE%\\a.exe") is null
+            && SecurityProducts.Expand("a.exe") is null && SecurityProducts.Expand(null) is null);
         c.That("service that takes no stop", V("Ordinary", accepted: 0) is { StopRefusal: "not-stoppable" });
         c.That("a restart needs both", V("mpssvc").Refusal(ServiceAction.Restart) == "security" && V("RemoteRegistry").Refusal(ServiceAction.Restart) == "exposes"
             && V("Ordinary").Refusal(ServiceAction.Restart) is null);
@@ -268,7 +354,7 @@ internal static partial class SelfTest
 
         bool sameUser = ElevatedHelper.IsDesktopUser();
         if (Environment.UserInteractive) c.That("this account is the desktop's user", sameUser);
-        return c.Done($"{total} services on this PC: start offered for {startOk}, stop offered for {stopOk}, {perUser} per-user refused; same desktop user: {sameUser}");
+        return c.Done($"{total} services on this PC: start offered for {startOk}, stop offered for {stopOk} ({deferred} of them decided by the elevated helper, whose host this unelevated process cannot read), {perUser} per-user refused; same desktop user: {sameUser}");
     }
 
     // ---------------- the elevated helper, elevated (`--selftest-admin`) ----------------
@@ -290,8 +376,21 @@ internal static partial class SelfTest
         }
         c.Code("in-process: missing service", ElevatedClient.Run("service.stop", NoSuchService), ElevatedHelper.Gone);
 
+        // What the helper itself would allow on this PC (dry runs, elevated: every host process readable, or refused).
+        int total = 0, startOk = 0, stopOk = 0, unverified = 0;
+        foreach (var s in ServiceOps.Enumerate() ?? new())
+        {
+            if (!ServicePolicy.NameLooksValid(s.Name)) continue;
+            total++;
+            if (ServiceOps.Run(ServiceAction.Start, s.Name, dryRun: true, out _) == ElevatedHelper.Ok) startOk++;
+            int stop = ServiceOps.Run(ServiceAction.Stop, s.Name, dryRun: true, out string? why);
+            if (stop == ElevatedHelper.Ok) stopOk++;
+            else if (why == "unverified") unverified++;
+        }
+        sb.AppendLine($"  services, as the elevated helper sees them: {total}; start allowed for {startOk}, stop allowed for {stopOk}, {unverified} refused because the host process could not be identified");
+
         // The elevated logon task, through the helper. A task that is already there is the user's: it is not touched.
-        if (Autostart.TaskExists())
+        if (Autostart.TaskRegistered())
             sb.AppendLine("  logon task: already registered on this PC; left as it is (register / unregister not exercised)");
         else
         {
@@ -466,7 +565,42 @@ internal static partial class SelfTest
                 c.That("delete refused: " + name, !Store.DeleteBackup(dir, name));
             c.That("delete refused: null", !Store.DeleteBackup(dir, null));
             c.That("the history itself is still there", File.Exists(db) && Rows() == 20000);
+            if (kept.Count > 0) c.That("delete refused: a valid name with a final line break", !Store.DeleteBackup(dir, kept[0].File + "\n") && File.Exists(Path.Combine(dir, kept[0].File)));
             if (kept.Count > 0) c.That("a backup can be deleted", Store.DeleteBackup(dir, kept[^1].File) && Backups() == kept.Count - 1);
+
+            // names that only look like a backup's: other digits, too many digits. Never listed, never an error.
+            string arabicDigits = "history.backup-v\u0663-\u0662\u0660\u0662\u0666\u0661\u0662\u0660\u0669-\u0661\u0664\u0660\u0665\u0660\u0661.db";
+            string[] odds = { arabicDigits, "history.backup-v12345-20261209-140501.db", "history.backup-v3-20261209-140501.db.db" };
+            foreach (var odd in odds) File.WriteAllText(Path.Combine(dir, odd), "x");
+            List<(string File, long Size, int Version, string Stamp)>? listed = null;
+            try { listed = Store.Backups(dir); } catch { }
+            c.That("look-alike names: the list still works", listed is not null && listed.Count == kept.Count - 1 && listed.All(b => !odds.Contains(b.File)),
+                listed is null ? "threw" : $"{listed.Count} listed");
+            c.That("look-alike names: never deleted", !Store.DeleteBackup(dir, arabicDigits) && File.Exists(Path.Combine(dir, arabicDigits)));
+
+            // order: by the file's UTC time, not by the local time in the name; and the backup just made is never
+            // pruned, even when older copies carry later times (a clock set back, a copy from elsewhere)
+            foreach (var b in Store.Backups(dir)) File.Delete(Path.Combine(dir, b.File));
+            string early = Path.Combine(dir, "history.backup-v3-20990101-000000.db"), late = Path.Combine(dir, "history.backup-v3-20000101-000000.db");
+            File.WriteAllText(early, "a");
+            File.WriteAllText(late, "b");
+            File.SetLastWriteTimeUtc(early, DateTime.UtcNow.AddDays(-2));
+            File.SetLastWriteTimeUtc(late, DateTime.UtcNow.AddDays(-1));
+            var order = Store.Backups(dir);
+            c.That("newest by file time, not by name", order.Count == 2 && order[0].File == Path.GetFileName(late), string.Join(", ", order.Select(b => b.File)));
+            File.SetLastWriteTimeUtc(early, DateTime.UtcNow.AddDays(1));
+            File.SetLastWriteTimeUtc(late, DateTime.UtcNow.AddDays(2));
+            Thread.Sleep(1100);
+            MakeOld(3);
+            r = Store.Upgrade(con, db);
+            var after = Store.Backups(dir);
+            c.That("the backup just made is kept", r.Backup is not null && File.Exists(r.Backup) && after.Count == Store.KeepBackups
+                && after.Any(b => b.File == Path.GetFileName(r.Backup)) && File.Exists(late) && !File.Exists(early), string.Join(", ", after.Select(b => b.File)));
+
+            // why a backup failed: a damaged history file is its own reason, not "could not write"
+            c.That("backup failure: damaged file", Store.BackupFailure(new SqliteException("damaged", 11)) == "corrupt" && Store.BackupFailure(new SqliteException("not a database", 26)) == "corrupt");
+            c.That("backup failure: full disk", Store.BackupFailure(new SqliteException("full", 13)) == "no-space");
+            c.That("backup failure: anything else", Store.BackupFailure(new SqliteException("io", 10)) == "write-failed" && Store.BackupFailure(new IOException("x")) == "write-failed");
         }
         catch (Exception ex) { c.That("no exception", false, ex.ToString()); }
         finally

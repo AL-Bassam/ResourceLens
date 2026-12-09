@@ -109,7 +109,7 @@ internal sealed class TrayApp : ApplicationContext
     bool Ar => _settings.Language == "ar";
 
     // Dev-server and test runs (own data folder) leave the installed copy's autostart entry alone.
-    bool ManagesAutostart => !_devMode && !AppSettings.IsTestDataDir;
+    internal bool ManagesAutostart => !_devMode && !AppSettings.IsTestDataDir;
 
     // ---------------- opening the history ----------------
 
@@ -155,6 +155,7 @@ internal sealed class TrayApp : ApplicationContext
     {
         "no-space" => (ar ? "لا توجد مساحة كافية على القرص" : "not enough free disk space") + (detail is null ? "" : $" ({detail})"),
         "verify-failed" => ar ? "النسخة الاحتياطية لم تجتز فحص السلامة" : "the backup did not pass its integrity check",
+        "corrupt" => (ar ? "ملف السجل نفسه تالف، فلا يمكن أخذ نسخة سليمة منه" : "the history file itself is damaged, so no sound copy of it can be taken") + (detail is null ? "" : $" ({detail})"),
         "migrate-failed" => (ar ? "فشل التحديث وأُعيد الملف كما كان" : "the update failed and was rolled back") + (detail is null ? "" : $" ({detail})"),
         _ => (ar ? "تعذّرت كتابة النسخة الاحتياطية في مجلد البيانات" : "the backup could not be written to the data folder") + (detail is null ? "" : $" ({detail})"),
     };
@@ -163,11 +164,18 @@ internal sealed class TrayApp : ApplicationContext
     public static void ShowUpgradeBlocked(StoreUpgradeException ex)
     {
         bool ar = AppSettings.Load().Language == "ar";
+        bool corrupt = ex.Reason == "corrupt";
         string msg = ar
             ? "تعذّر على ResourceLens أخذ نسخة احتياطية من سجل البيانات قبل تحديثه، فلم يُغيَّر الملف ولم يبدأ التسجيل.\n\nالسبب: "
-              + UpgradeReason(ex.Reason, ex.Detail, true) + "\n\nوفّر مساحة على القرص أو تحقق من إمكانية الكتابة في مجلد البيانات، ثم شغّل ResourceLens من جديد:\n" + AppSettings.DataDir
+              + UpgradeReason(ex.Reason, ex.Detail, true)
+              + (corrupt
+                  ? "\n\nيمكنك نقل الملف history.db من مجلد البيانات إلى مكان آخر ليبدأ ResourceLens سجلاً جديداً (ويبقى الملف القديم معك)، ثم شغّله من جديد:\n"
+                  : "\n\nوفّر مساحة على القرص أو تحقق من إمكانية الكتابة في مجلد البيانات، ثم شغّل ResourceLens من جديد:\n") + AppSettings.DataDir
             : "ResourceLens could not back up its history before updating it, so the file was left unchanged and recording has not started.\n\nReason: "
-              + UpgradeReason(ex.Reason, ex.Detail, false) + "\n\nFree some disk space or check that the data folder is writable, then start ResourceLens again:\n" + AppSettings.DataDir;
+              + UpgradeReason(ex.Reason, ex.Detail, false)
+              + (corrupt
+                  ? "\n\nYou can move history.db out of the data folder so that ResourceLens starts a new history (the old file stays with you), then start ResourceLens again:\n"
+                  : "\n\nFree some disk space or check that the data folder is writable, then start ResourceLens again:\n") + AppSettings.DataDir;
         MessageBox.Show(msg, "ResourceLens", MessageBoxButtons.OK, MessageBoxIcon.Warning,
             MessageBoxDefaultButton.Button1, ar ? MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign : 0);
     }
@@ -449,15 +457,18 @@ internal sealed class TrayApp : ApplicationContext
         _form.BringToFront();
     }
 
-    public string? ApplySettings(AppSettings next)
+    /// <param name="fromUser">The Settings page's save: the user may have changed the start-up options themselves, so
+    /// a UAC prompt for the logon task may follow. Saves the app makes by itself (pause, overlay, the ACPI notice) never
+    /// prompt.</param>
+    public string? ApplySettings(AppSettings next, bool fromUser = false)
     {
         var prev = _settings;
         next.Save();
         _settings = next;
         string? autostartError = null;
-        if (ManagesAutostart && (prev.Autostart != next.Autostart || prev.AutostartElevated != next.AutostartElevated
-            || (next.Autostart && !next.AutostartElevated && !Autostart.RunKeyEnabled())))
-            autostartError = Autostart.Apply(next);
+        bool changed = prev.Autostart != next.Autostart || prev.AutostartElevated != next.AutostartElevated;
+        if (ManagesAutostart && (changed || (next.Autostart && !next.AutostartElevated && !Autostart.RunKeyEnabled())))
+            autostartError = Autostart.Apply(next, mayPrompt: fromUser && changed);
         // windows / menus must be touched on the UI thread (the dev server calls in from a worker thread)
         if (_ui.InvokeRequired) _ui.Invoke(UpdateOverlay); else UpdateOverlay();
         if (_form is null) Native.SetEfficiencyMode(next.EfficiencyMode);

@@ -86,6 +86,9 @@ internal static partial class SelfTest
         return 0;
     }
 
+    /// <summary>The only file `--selftest-admin` writes.</summary>
+    static string AdminReport => Path.Combine(Path.GetTempPath(), "resourcelens-selftest-admin.txt");
+
     /// <summary>
     /// `--selftest-admin` (run elevated): per-process network via ETW, then the elevated helper as a real elevated
     /// process (refusals, the logon task, and — only with `--test-service=&lt;name&gt;` — a real service start / stop).
@@ -102,7 +105,7 @@ internal static partial class SelfTest
             {
                 sb.AppendLine("not elevated: run this from an administrator terminal");
                 sb.AppendLine("RESULT FAIL");
-                File.WriteAllText(Path.Combine(Path.GetTempPath(), "resourcelens-selftest-admin.txt"), sb.ToString());
+                ElevatedStart.WriteNewFile(AdminReport, sb.ToString());
                 return 1;
             }
             using (var etw = NetworkEtw.TryStart())
@@ -137,7 +140,8 @@ internal static partial class SelfTest
         }
         catch (Exception ex) { sb.AppendLine("EXCEPTION " + ex); ok = false; }
         sb.AppendLine(ok ? "RESULT OK" : "RESULT FAIL");
-        File.WriteAllText(Path.Combine(Path.GetTempPath(), "resourcelens-selftest-admin.txt"), sb.ToString());
+        // Elevated, into the user's own %TEMP%: never through a link someone left there (see ElevatedStart).
+        if (!ElevatedStart.WriteNewFile(AdminReport, sb.ToString())) return 2;
         return ok ? 0 : 1;
     }
 

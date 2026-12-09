@@ -9,9 +9,14 @@ namespace ResourceLens;
 /// This side is the security boundary. Any program running as the same user can start this exe with any arguments
 /// and a ResourceLens-named UAC prompt, so nothing the caller says is trusted:
 ///   * the operations are the closed table below — there is no generic "run", "write" or "set" entry;
-///   * the whole request is on the command line (what "Show details" in the UAC prompt displays); the helper reads
-///     no request file, no stdin, no environment variable, no settings;
-///   * every argument is checked here, first as text and then against the state of the system;
+///   * the whole request is on the command line (what "Show details" in the UAC prompt displays); the helper's code
+///     reads no request file, no stdin, no environment variable, no settings. (The .NET runtime that starts the
+///     process does read its own DOTNET_* / CORECLR_* variables before this code runs, from the environment Windows
+///     builds for the elevated process, which includes HKCU\Environment. A program running as the same user can set
+///     those, so it can influence the runtime of a process the user elevates — a residual risk of this exe being a
+///     .NET app; see ARCHITECTURE.md 9.3.);
+///   * every argument is checked here, first as text and then against the state of the system (the service control
+///     manager, the process a service runs in, Windows Security Center, the logon task's definition);
 ///   * it performs the one action and returns; it opens no pipe, port, window or message loop, never touches the
 ///     history or the settings, and writes no file in a folder the user owns;
 ///   * the result is the process exit code and nothing else (see the constants), so there is no channel another
@@ -64,7 +69,7 @@ internal static class ElevatedHelper
         // The elevated logon task (Settings > start with Windows as administrator). Registering it for an account
         // other than the desktop's user would run that user's exe with the other account's rights: refused.
         ["autostart.register"] = new(0, _ => true, (_, dry) => dry ? Ok : Autostart.RegisterTask() ? Ok : Failed, SameUserOnly: true),
-        ["autostart.unregister"] = new(0, _ => true, (_, dry) => dry ? Ok : Autostart.UnregisterTask() ? Ok : Failed),
+        ["autostart.unregister"] = new(0, _ => true, (_, dry) => Autostart.UnregisterTask(dry)),
     };
 
     public static bool IsKnown(string op) => Ops.ContainsKey(op);

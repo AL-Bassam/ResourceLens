@@ -38,6 +38,8 @@ internal sealed class Api(TrayApp app)
         "knownApps" => KnownApps(),
         "backupInfo" => BackupInfo(),
         "backupDelete" => new { ok = Store.DeleteBackup(AppSettings.DataDir, S(p, "file", "")), backups = BackupInfo() },
+        "autostartTask" => new { stale = app.ManagesAutostart && Autostart.StaleTask(app.Settings) },
+        "autostartRemoveTask" => AutostartRemoveTask(),
         "live" => app.Collector.Latest,
         "ranges" => app.Queries.Boots(),
         "summary" => app.Queries.Summary(L(p, "from"), L(p, "to")),
@@ -116,6 +118,17 @@ internal sealed class Api(TrayApp app)
         return new { settings = app.Settings };
     }
 
+    /// <summary>
+    /// Settings' "remove" for a logon task left from earlier settings (the user's click: one UAC prompt). Test runs on
+    /// their own data folder never touch the installed copy's task.
+    /// </summary>
+    object AutostartRemoveTask()
+    {
+        if (!app.ManagesAutostart) return new { ok = false, error = "not-managed", stale = false };
+        string? error = Autostart.RemoveStaleTask(app.Settings);
+        return new { ok = error is null, error, stale = Autostart.StaleTask(app.Settings) };
+    }
+
     /// <summary>The kept schema backups (newest first) and how many are kept.</summary>
     static object BackupInfo() => new
     {
@@ -143,7 +156,7 @@ internal sealed class Api(TrayApp app)
         var now = app.Settings;
         next.PausedUntil = now.PausedUntil;
         next.AcpiNotice = now.AcpiNotice;
-        string? autostartError = app.ApplySettings(next);
+        string? autostartError = app.ApplySettings(next, fromUser: true);
         return new { settings = app.Settings, autostartError, autostartRunKey = Autostart.RunKeyEnabled() };
     }
 }

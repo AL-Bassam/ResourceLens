@@ -1,3 +1,4 @@
+using System.Management;
 using System.Runtime.InteropServices;
 
 namespace ResourceLens;
@@ -17,6 +18,15 @@ internal readonly record struct ServiceVerdict(string? StartRefusal, string? Sto
     };
 }
 
+/// <summary>What is known of the process a running service lives in.</summary>
+/// <param name="Pid">0 = the service is not running.</param>
+/// <param name="Path">Full path of the process image; null = it could not be read.</param>
+/// <param name="Deferred">The path could not be read only because this process lacks the rights to (the unelevated app's
+/// dry run and service list): the elevated helper reads it again and decides. Never set where the action is taken.</param>
+/// <param name="SecurityProduct">The image is (or sits beside) an antivirus, antispyware or firewall product registered
+/// in Windows Security Center.</param>
+internal readonly record struct ServiceHost(int Pid, string? Path, bool Deferred = false, bool SecurityProduct = false);
+
 /// <summary>
 /// Which Windows services ResourceLens may start, stop or restart. One pure function decides, from facts the caller
 /// reads either from the service handle (the elevated helper: authoritative) or from the service list (the dashboard:
@@ -25,13 +35,21 @@ internal readonly record struct ServiceVerdict(string? StartRefusal, string? Sto
 ///                    anything that is not an ordinary Win32 service (drivers);
 ///   never stopped  — services Windows itself runs as protected processes (anti-malware and system services);
 ///                    a fixed list of services whose stop takes the session, the logon or the machine down;
-///                    a fixed list of security services (firewall, Defender, credential and audit services), because
-///                    switching protection off must not be one click behind a ResourceLens prompt;
+///                    a fixed list of security services (firewall, Defender, credentials, audit, BitLocker, IPsec),
+///                    and any service whose process is an antivirus / firewall product registered in Windows Security
+///                    Center, because switching protection off must not be one click behind a ResourceLens prompt;
+///                    a fixed list of servicing services (Windows Update, installers, backup and shadow copies, time),
+///                    because stopping one mid-work can leave an update or a backup half done;
+///                    a running service whose host process cannot be identified (fail closed);
 ///                    services hosted in a critical system process (lsass, services, wininit…);
 ///                    services that do not accept a stop request at all;
 ///   never started  — disabled services (starting one would first need its start type changed, which this phase does
-///                    not do) and a short list of services that open the PC to remote access.
+///                    not do) and services that open the PC to the network or to remote control: Windows' own by
+///                    name, and well-known third-party remote-access / RMM agents by name prefix (best effort: a
+///                    renamed or unknown agent is not recognised).
 /// Everything else may be controlled. A stop never cascades: a service with running dependents is reported, not forced.
+/// Stopping a service that makes the PC reachable (Server, Print Spooler, IP Helper) stays possible: it reduces what
+/// the PC exposes. Starting one does not.
 /// </summary>
 internal static class ServicePolicy
 {
@@ -49,14 +67,52 @@ internal static class ServicePolicy
         "SamSs", "KeyIso", "VaultSvc", "Netlogon", "EFS", "NgcSvc", "NgcCtnrSvc", "CryptSvc", "BFE", "mpssvc",
         "WinDefend", "WdNisSvc", "Sense", "MDCoreSvc", "SecurityHealthService", "wscsvc", "SgrmBroker", "webthreatdefsvc",
         "AppIDSvc", "EventLog", "Sysmon", "Sysmon64",
+        "BDESVC", "TBS",                // BitLocker, and the TPM it relies on
+        "IKEEXT", "PolicyAgent",        // IPsec: IKE / AuthIP keying, IPsec policy
     };
 
-    // Starting these makes the PC reachable from the network (remote shell, desktop, registry, sharing, web).
+    // Stopping these mid-work can leave an update, an installation or a backup half done, or the clock wrong
+    // (certificates, Kerberos and logs depend on it).
+    static readonly HashSet<string> Servicing = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "wuauserv", "UsoSvc", "WaaSMedicSvc", "BITS", "DoSvc", "InstallService", "msiserver",  // updates, installation
+        "VSS", "swprv", "wbengine", "SDRSVC", "fhsvc",                                           // shadow copies, backup
+        "W32Time",                                                                               // time
+    };
+
+    // Starting these makes the PC reachable from the network (remote shell, desktop, registry, sharing, discovery,
+    // web, file transfer).
     static readonly HashSet<string> Exposure = new(StringComparer.OrdinalIgnoreCase)
     {
         "RemoteRegistry", "WinRM", "sshd", "TlntSvr", "RemoteAccess", "SharedAccess", "TermService", "UmRdpService",
         "SessionEnv", "W3SVC", "FTPSVC",
+        "LanmanServer",                                       // file and printer sharing (SMB server)
+        "WebClient",                                          // WebDAV client (lets pages reach WebDAV/UNC paths)
+        "upnphost", "SSDPSRV", "FDResPub", "fdPHost",         // UPnP device host, SSDP, function discovery publication
+        "RasAuto",                                            // dials remote-access connections on demand
+        "SNMP", "SNMPTrap",                                   // SNMP agent and trap listener
+        "WMPNetworkSvc", "icssvc",                            // media sharing, mobile hotspot
+        "p2psvc", "p2pimsvc", "PNRPsvc", "PNRPAutoReg",       // peer networking
+        "simptcp", "LPDSVC", "iprip",                         // simple TCP services, LPD print server, RIP listener
     };
+
+    // Third-party remote-access and remote-management agents, by service-name prefix. Best effort: the names their
+    // installers use today; a renamed or unknown agent is not recognised.
+    static readonly string[] ExposurePrefixes =
+    {
+        "TeamViewer", "AnyDesk", "RustDesk", "SplashtopRemoteService", "chromoting", "LogMeIn", "LMIGuardianSvc",
+        "uvnc_service", "tvnserver", "vncserver", "WinVNC", "Parsec", "AteraAgent", "LTService", "LTSvcMon",
+        "NinjaRMMAgent", "Mesh Agent", "ScreenConnect Client", "BASupportExpressStandaloneService", "Kaseya Agent",
+        "GoToAssist", "Zoho Assist", "Syncro",
+    };
+
+    static bool Exposes(string name)
+    {
+        if (Exposure.Contains(name)) return true;
+        foreach (var p in ExposurePrefixes)
+            if (name.StartsWith(p, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
 
     // A service living inside one of these cannot be stopped without taking the process' other duties with it.
     static readonly HashSet<string> CriticalHosts = new(StringComparer.OrdinalIgnoreCase)
@@ -84,20 +140,22 @@ internal static class ServicePolicy
     /// <param name="state">SERVICE_STATUS.dwCurrentState</param>
     /// <param name="startType">0 boot, 1 system, 2 auto, 3 manual, 4 disabled</param>
     /// <param name="launchProtected">SERVICE_LAUNCH_PROTECTED_*: 0 = not a protected process; null = could not be read</param>
-    /// <param name="hostExe">file name of the process hosting the service, when known</param>
-    public static ServiceVerdict Evaluate(string name, uint type, uint state, uint controlsAccepted, int startType, int? launchProtected, string? hostExe)
+    /// <param name="host">the process the service runs in (see <see cref="ServiceHost"/>)</param>
+    public static ServiceVerdict Evaluate(string name, uint type, uint state, uint controlsAccepted, int startType, int? launchProtected, ServiceHost host)
     {
         if ((type & 0xC0) != 0) return new("per-user", "per-user");           // SERVICE_USER_SERVICE | SERVICE_USERSERVICE_INSTANCE
         if ((type & 0x30) == 0 || (type & 0x0F) != 0) return new("not-win32", "not-win32"); // drivers / file-system drivers
 
         string? start = null, stop = null;
         if (startType == 4) start = "disabled";
-        else if (Exposure.Contains(name)) start = "exposes";
+        else if (Exposes(name)) start = "exposes";
 
         if (launchProtected != 0) stop = "protected";
         else if (Critical.Contains(name)) stop = "critical";
-        else if (Security.Contains(name)) stop = "security";
-        else if (hostExe is not null && CriticalHosts.Contains(hostExe)) stop = "critical";
+        else if (Security.Contains(name) || host.SecurityProduct) stop = "security";
+        else if (Servicing.Contains(name)) stop = "servicing";
+        else if (host.Pid > 0 && host.Path is null && !host.Deferred) stop = "unverified";
+        else if (host.Path is not null && CriticalHosts.Contains(System.IO.Path.GetFileName(host.Path))) stop = "critical";
         else if (state == 4 /* RUNNING */ && (controlsAccepted & 1 /* SERVICE_ACCEPT_STOP */) == 0) stop = "not-stoppable";
         return new(start, stop);
     }
@@ -225,7 +283,11 @@ internal static unsafe class ServiceOps
                 if (!Status(svc, out uint type, out uint state, out uint accepted, out int pid)) return Win32(Marshal.GetLastWin32Error());
                 if (!StartType(svc, out int startType)) return Win32(Marshal.GetLastWin32Error());
                 int? prot = LaunchProtected(svc);
-                string? host = pid > 0 && Native.GetProcessPath((uint)pid) is { } path ? Path.GetFileName(path) : null;
+                var host = Host(pid);
+                // Without administrator rights most service processes cannot be opened, not even to read their image.
+                // That is no reason to refuse a dry run (the elevated helper reads it and decides); it is a reason not to
+                // act from here: the stop is handed to the helper as if the service had refused us.
+                if (host.Deferred && !dryRun && action != ServiceAction.Start) return Win32(ERROR_ACCESS_DENIED);
                 var verdict = ServicePolicy.Evaluate(name, type, state, accepted, startType, prot, host);
                 refusal = verdict.Refusal(action);
                 if (refusal is not null) return ElevatedHelper.Protected;
@@ -258,6 +320,18 @@ internal static unsafe class ServiceOps
     }
 
     static int Win32(int err) => err == 0 ? ElevatedHelper.Failed : ElevatedHelper.Win32 | (err & 0xFFFF);
+
+    /// <summary>
+    /// The process a service runs in. An image that cannot be read is "deferred" only in a process without
+    /// administrator rights (where that is expected); elevated, it stays unknown and the policy refuses the stop.
+    /// </summary>
+    internal static ServiceHost Host(int pid)
+    {
+        if (pid <= 0) return new(0, null);
+        string? path = Native.GetProcessPath((uint)pid);
+        if (path is null) return new(pid, null, Deferred: !Native.IsUserAnAdmin());
+        return new(pid, path, SecurityProduct: SecurityProducts.Hosts(path));
+    }
 
     static bool Status(IntPtr svc, out uint type, out uint state, out uint accepted, out int pid)
     {
@@ -300,5 +374,111 @@ internal static unsafe class ServiceOps
             if (Environment.TickCount64 >= until) return false;
             Thread.Sleep(200);
         }
+    }
+}
+
+/// <summary>
+/// The executables of the antivirus, antispyware and firewall products registered in Windows Security Center
+/// (WMI root\SecurityCenter2, read through System.Management, which the app already uses), for
+/// <see cref="ServicePolicy"/>: a service whose process is one of them — or lies in the same product folder — is a
+/// security service whatever its name. Only administrators (the products' installers) can register there.
+/// Cached for 30 seconds. Windows Server has no Security Center: there, and whenever the query fails, the set is
+/// empty and only the named lists apply (noted once in errors.log).
+/// </summary>
+internal static class SecurityProducts
+{
+    static readonly object _gate = new();
+    static (long At, List<string> Exes)? _cache;
+    static bool _failureNoted;
+
+    /// <summary><paramref name="image"/> (a full path) is a registered product's executable, or beside one.</summary>
+    public static bool Hosts(string image) => Matches(image, Registered());
+
+    /// <summary>The matching rule, on its own (for the self-test).</summary>
+    internal static bool Matches(string image, IReadOnlyList<string> products)
+    {
+        string full;
+        try { full = Path.GetFullPath(image); } catch { return false; }
+        string? dir = Path.GetDirectoryName(full);
+        foreach (var exe in products)
+        {
+            if (string.Equals(full, exe, StringComparison.OrdinalIgnoreCase)) return true;
+            string? productDir = Path.GetDirectoryName(exe);
+            if (dir is not null && productDir is not null && string.Equals(dir, productDir, StringComparison.OrdinalIgnoreCase) && IsProductFolder(productDir))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>A folder of its own: not a drive root, not Windows' folders, not Program Files itself.</summary>
+    static bool IsProductFolder(string dir)
+    {
+        string d = dir.TrimEnd('\\');
+        if (Path.GetPathRoot(d) is { } root && string.Equals(d, root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return false;
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\');
+        if (windows.Length > 0 && (string.Equals(d, windows, StringComparison.OrdinalIgnoreCase) || d.StartsWith(windows + "\\", StringComparison.OrdinalIgnoreCase))) return false;
+        foreach (var f in new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.CommonProgramFiles,
+                     Environment.SpecialFolder.CommonProgramFilesX86, Environment.SpecialFolder.CommonApplicationData })
+            if (Environment.GetFolderPath(f).TrimEnd('\\') is { Length: > 0 } p && string.Equals(d, p, StringComparison.OrdinalIgnoreCase)) return false;
+        return true;
+    }
+
+    static List<string> Registered()
+    {
+        lock (_gate)
+        {
+            if (_cache is { } c && Environment.TickCount64 - c.At < 30_000) return c.Exes;
+            var list = new List<string>();
+            try
+            {
+                var options = new System.Management.EnumerationOptions { Timeout = TimeSpan.FromSeconds(5) };
+                foreach (var cls in new[] { "AntiVirusProduct", "AntiSpywareProduct", "FirewallProduct" })
+                {
+                    using var searcher = new ManagementObjectSearcher(new ManagementScope(@"root\SecurityCenter2"),
+                        new ObjectQuery($"SELECT pathToSignedProductExe, pathToSignedReportingExe FROM {cls}"), options);
+                    foreach (ManagementObject o in searcher.Get())
+                        using (o)
+                            foreach (var prop in new[] { "pathToSignedProductExe", "pathToSignedReportingExe" })
+                                if (Expand(o[prop] as string) is { } path) list.Add(path);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!_failureNoted) { _failureNoted = true; Log.Write("security center: products could not be read; only the named service lists apply", ex); }
+            }
+            _cache = (Environment.TickCount64, list);
+            return list;
+        }
+    }
+
+    /// <summary>
+    /// A registered path with its %variables% resolved from Windows' known folders (never from this process'
+    /// environment, which the user can set). Anything else — a URL such as windowsdefender://, an unknown variable,
+    /// a relative path — is not a path and is dropped.
+    /// </summary>
+    internal static string? Expand(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        string s = raw.Trim().Trim('"');
+        int guard = 0;
+        while (s.IndexOf('%') is int a and >= 0 && guard++ < 4)
+        {
+            int b = s.IndexOf('%', a + 1);
+            if (b < 0) return null;
+            string? value = s[(a + 1)..b].ToUpperInvariant() switch
+            {
+                "PROGRAMFILES" or "PROGRAMW6432" => Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                "PROGRAMFILES(X86)" => Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                "COMMONPROGRAMFILES" or "COMMONPROGRAMW6432" => Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles),
+                "COMMONPROGRAMFILES(X86)" => Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFilesX86),
+                "SYSTEMROOT" or "WINDIR" => Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                "PROGRAMDATA" or "ALLUSERSPROFILE" => Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                _ => null,
+            };
+            if (string.IsNullOrEmpty(value)) return null;
+            s = s[..a] + value + s[(b + 1)..];
+        }
+        if (s.Contains('%') || !Path.IsPathFullyQualified(s) || s.IndexOfAny(Path.GetInvalidPathChars()) >= 0) return null;
+        try { return Path.GetFullPath(s); } catch { return null; }
     }
 }

@@ -1938,6 +1938,7 @@ function renderSettings() {
     <h3>${t('set.startup')}</h3><div class="desc">${t('set.startupDesc')}</div>
     ${row(t('set.autostart'), t('set.autostartHint'), sw('autostart'))}
     ${row(t('set.elevated'), t('set.elevatedHint'), sw('autostartElevated', !d.autostart))}
+    ${settingsSlot('startup')}
     <div class="note warn">${t('set.elevatedWarn')}</div>
     <div class="note">${t('set.moveHint')}<div class="path" style="margin-top:4px">${esc(init.exePath)}</div></div>
   </div>
@@ -2127,6 +2128,7 @@ async function saveSettings(next) {
   applyVisibility();
   if (res.autostartError === 'uac-cancelled') toast(t('set.uacCancelled'), 4000);
   else if (res.autostartError === 'other-user') toast(t('pa.err.other-user'), 6000);
+  else if (res.autostartError === 'not-ours') toast(t('at.notOurs'), 6000);
   else if (res.autostartError) toast(t('set.taskFailed'), 4000);
   else toast(t('set.saved'));
   showPage(state.page);

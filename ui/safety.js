@@ -1,6 +1,7 @@
 'use strict';
 /* Safety and privacy: pausing the recording, apps whose window titles are never recorded, the ACPI temperature source,
-   the backups taken before a history-file update, and the texts for what the app refuses to do to a service.
+   the backups taken before a history-file update, a logon task left from earlier settings, and the texts for what
+   the app refuses to do to a service.
    Plugs into app.js through ON_INIT, HOST_EVENTS, settingsPart() and renderRec. */
 (() => {
   Object.assign(I18N.ar, {
@@ -23,17 +24,23 @@
     'acpi.noticeTitle': 'حرارة المعالج لم تعد تُقرأ',
     'acpi.noticeBody': 'في هذا الإصدار أصبحت قراءة منطقة ACPI الحرارية مغلقة افتراضياً على الأجهزة التي فيها بطارية، لأن قراءتها تُوقظ متحكم اللوحة مع كل عينة. على هذا الجهاز كانت هي المصدر الوحيد لحرارة المعالج، فلن تُسجَّل حرارته ما لم تُعد تفعيلها. يمكنك تغيير ذلك لاحقاً من الإعدادات ← المقاييس.',
     'acpi.turnOn': 'إعادة تفعيل القراءة', 'acpi.keepOff': 'إبقاؤها مغلقة', 'acpi.enabled': 'أُعيد تفعيل قراءة منطقة ACPI الحرارية',
+    'at.title': 'مهمة بدء بصلاحيات المسؤول ما زالت مسجّلة',
+    'at.hint': 'الإعدادات لم تعد تطلب التشغيل بصلاحيات المسؤول، لكن مهمة تسجيل الدخول التي أُنشئت لذلك ما زالت في «جدولة المهام». إزالتها تحتاج موافقة المسؤول.',
+    'at.remove': 'إزالة المهمة', 'at.removed': 'أُزيلت مهمة البدء بصلاحيات المسؤول',
+    'at.notOurs': 'مهمة البدء المسجّلة باسم ResourceLens لا تخص حسابك (أو تعذّر التحقق من صاحبها)، فلم يغيّرها ResourceLens.',
     'bk.title': 'نسخ احتياطية من السجل',
     'bk.hint': 'تُؤخذ تلقائياً قبل أي تحديث لبنية ملف السجل، ويُحتفظ بأحدث {n} منها فقط. يمكنك حذفها لتوفير المساحة.',
     'bk.delete': 'حذف', 'bk.confirm': 'حذف هذه النسخة الاحتياطية نهائياً؟', 'bk.deleted': 'حُذفت النسخة الاحتياطية', 'bk.version': 'بنية الإصدار {v}',
     'sv.locked': 'محمية',
     'sv.no.protected': 'خدمة يحميها ويندوز نفسه (مكافحة البرمجيات الخبيثة أو خدمة نظام محمية)، ولا يوقفها ResourceLens.',
     'sv.no.critical': 'خدمة أساسية في ويندوز: إيقافها يعطّل الجلسة أو تسجيل الدخول أو النظام، ولا يوقفها ResourceLens.',
-    'sv.no.security': 'خدمة أمنية (الجدار الناري، الحماية، بيانات الاعتماد أو سجل الأحداث)، ولا يوقفها ResourceLens.',
+    'sv.no.security': 'خدمة أمنية (الجدار الناري، الحماية من الفيروسات، BitLocker، ‏IPsec، بيانات الاعتماد أو سجل الأحداث)، ولا يوقفها ResourceLens.',
+    'sv.no.servicing': 'خدمة تحديث أو نسخ احتياطي أو توقيت (Windows Update، المثبّت، النسخ الاحتياطي ولقطات الظل، ضبط الوقت): إيقافها أثناء عملها قد يترك تحديثاً أو نسخة احتياطية ناقصة، فلا يوقفها ResourceLens.',
+    'sv.no.unverified': 'تعذّر التحقق من العملية التي تعمل فيها هذه الخدمة، فلا يوقفها ResourceLens.',
     'sv.no.per-user': 'خدمة خاصة بكل مستخدم على حدة، ولا يتحكم بها ResourceLens.',
     'sv.no.not-win32': 'ليست خدمة عادية (تعريف جهاز)، ولا يتحكم بها ResourceLens.',
     'sv.no.disabled': 'الخدمة معطّلة، وتشغيلها يتطلب تغيير نوع بدئها أولاً.',
-    'sv.no.exposes': 'تشغيل هذه الخدمة يفتح الجهاز للوصول عن بُعد، ولا يشغّلها ResourceLens.',
+    'sv.no.exposes': 'تشغيل هذه الخدمة يفتح الجهاز للشبكة أو للتحكم عن بُعد، ولا يشغّلها ResourceLens.',
     'sv.no.not-stoppable': 'هذه الخدمة لا تقبل الإيقاف.', 'sv.no.invalid': 'اسم الخدمة غير مقبول.',
     'pa.err.invalid': 'طلب غير صالح.', 'pa.err.protected': 'هذا الهدف محمي ولا يتصرف فيه ResourceLens.', 'pa.err.not-found': 'الخدمة لم تعد موجودة.',
     'pa.err.timeout': 'أُرسل الطلب، لكن الخدمة لم تصل إلى الحالة المطلوبة في الوقت المحدد.',
@@ -62,17 +69,23 @@
     'acpi.noticeTitle': 'CPU temperature is no longer read',
     'acpi.noticeBody': 'In this version, reading the ACPI thermal zone is off by default on PCs with a battery, because every read wakes the embedded controller. On this PC it was the only source of the CPU temperature, so that temperature is no longer recorded unless you turn it back on. You can change this later in Settings → Metrics.',
     'acpi.turnOn': 'Turn it back on', 'acpi.keepOff': 'Keep it off', 'acpi.enabled': 'Reading the ACPI thermal zone is on again',
+    'at.title': 'An administrator start-up task is still registered',
+    'at.hint': 'The settings no longer ask to start with administrator rights, but the logon task created for it is still in Task Scheduler. Removing it needs administrator approval.',
+    'at.remove': 'Remove the task', 'at.removed': 'The administrator start-up task was removed',
+    'at.notOurs': 'The start-up task named ResourceLens does not belong to your account (or its owner could not be verified), so ResourceLens left it as it is.',
     'bk.title': 'History backups',
     'bk.hint': 'Made automatically before any update to the structure of the history file; only the newest {n} are kept. You can delete them to free space.',
     'bk.delete': 'Delete', 'bk.confirm': 'Permanently delete this backup?', 'bk.deleted': 'Backup deleted', 'bk.version': 'schema version {v}',
     'sv.locked': 'Protected',
     'sv.no.protected': 'Windows itself protects this service (anti-malware or a protected system service); ResourceLens does not stop it.',
     'sv.no.critical': 'A core Windows service: stopping it breaks the session, sign-in or the system. ResourceLens does not stop it.',
-    'sv.no.security': 'A security service (firewall, protection, credentials or the event log); ResourceLens does not stop it.',
+    'sv.no.security': 'A security service (firewall, anti-malware, BitLocker, IPsec, credentials or the event log); ResourceLens does not stop it.',
+    'sv.no.servicing': 'An update, backup or time service (Windows Update, the installer, backup and shadow copies, time sync): stopping it mid-work can leave an update or a backup half done, so ResourceLens does not stop it.',
+    'sv.no.unverified': 'The process this service runs in could not be verified, so ResourceLens does not stop it.',
     'sv.no.per-user': 'A per-user service; ResourceLens does not control it.',
     'sv.no.not-win32': 'Not an ordinary service (a device driver); ResourceLens does not control it.',
     'sv.no.disabled': 'The service is disabled; starting it would first need its startup type changed.',
-    'sv.no.exposes': 'Starting this service opens the PC to remote access; ResourceLens does not start it.',
+    'sv.no.exposes': 'Starting this service opens the PC to the network or to remote control; ResourceLens does not start it.',
     'sv.no.not-stoppable': 'This service does not accept a stop request.', 'sv.no.invalid': 'The service name is not accepted.',
     'pa.err.invalid': 'Invalid request.', 'pa.err.protected': 'This target is protected; ResourceLens does not act on it.', 'pa.err.not-found': 'The service no longer exists.',
     'pa.err.timeout': 'The request was sent, but the service did not reach the requested state in time.',
@@ -265,6 +278,37 @@
     };
     $('#pvAdd', host)?.addEventListener('click', add);
     $('#pvApp', host)?.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
+  });
+
+  /* ================= Settings: a logon task left from earlier settings ================= */
+  // The app never raises a UAC prompt by itself (start-up, pause, notices): a task that should have gone is offered here.
+  let staleTask = false, taskAskedAt = 0;
+  settingsPart('startup', () => {
+    if (Date.now() - taskAskedAt > 10000) {
+      taskAskedAt = Date.now();
+      call('autostartTask').then((r) => {
+        const v = !!r?.stale;
+        if (v !== staleTask) { staleTask = v; if (state.page === 'settings') renderSettings(); }
+      }).catch(() => {});
+    }
+    if (!staleTask) return '';
+    return `
+    <div class="set-row">
+      <div class="lbl"><b>${t('at.title')}</b><span>${t('at.hint')}</span></div>
+      <button class="mini-btn" id="atRemove">${t('at.remove')}</button>
+    </div>`;
+  }, (host) => {
+    $('#atRemove', host)?.addEventListener('click', async () => {
+      let res;
+      try { res = await call('autostartRemoveTask'); } catch (e) { toast(e.message, 4000); return; }
+      staleTask = !!res?.stale;
+      if (res?.ok) toast(t('at.removed'), 3500);
+      else if (res?.error === 'uac-cancelled') toast(t('set.uacCancelled'), 4000);
+      else if (res?.error === 'other-user') toast(t('pa.err.other-user'), 6000);
+      else if (res?.error === 'not-ours') toast(t('at.notOurs'), 6000);
+      else toast(t('set.taskFailed'), 4000);
+      renderSettings();
+    });
   });
 
   /* ================= Settings: backups of the history file ================= */

@@ -90,7 +90,9 @@ internal static class AppCheck
                 Expect("services carry what may be done", Call("services", "{}"), "\"canStop\":");
                 // ---- phase 1: pause, privacy list, backups, and what the bridge refuses. None of these calls can
                 //      act on a service or reach a UAC prompt: they end in the text checks or at a missing service.
-                foreach (var m in new[] { "pauseState", "knownApps", "backupInfo" }) Call(m, "{}");
+                foreach (var m in new[] { "pauseState", "knownApps", "backupInfo", "autostartTask" }) Call(m, "{}");
+                // a test run on its own data folder never touches the installed copy's logon task
+                Expect("logon task left alone", Call("autostartRemoveTask", "{}"), "\"error\":\"not-managed\"");
                 Expect("priority 'realtime' refused", Call("priority", $"{{\"pid\":{Environment.ProcessId},\"level\":\"realtime\"}}"), "\"error\":\"invalid\"");
                 Expect("service action refused", Call("serviceControl", "{\"name\":\"Spooler\",\"action\":\"delete\"}"), "\"error\":\"invalid\"");
                 Expect("service name refused", Call("serviceControl", "{\"name\":\"a/b\",\"action\":\"stop\"}"), "\"error\":\"invalid\"");
@@ -203,6 +205,8 @@ internal static class AppCheck
 
             string result = await core.ExecuteScriptAsync(
                 "JSON.stringify({errors: window.__errs || [], charts: document.querySelectorAll('[_echarts_instance_]').length," +
+                // which charts: the performance page has one per disk, network adapter and GPU, so the count follows the PC
+                " chartIds: Array.from(document.querySelectorAll('[_echarts_instance_]'), (e) => e.id).join(' ')," +
                 " toast: (document.querySelector('#toast:not(.hidden)') || {}).textContent || ''})");
             sb.AppendLine("ui: " + JsonSerializer.Deserialize<string>(result));
             await LeaveTheApp(core, sb);
@@ -264,7 +268,7 @@ internal static class AppCheck
         await Task.Delay(800);
         string bridge = await Js("window.__bridge || ''");
         string refused = await Js($"JSON.stringify((window.__errs || []).slice({errorsBefore}))");
-        bool stayed = MainForm.IsOwnPage(core.Source) && state.Contains("\"href\":\"https://resourcelens.app/index.html\"") && state.Contains("\"app\":\"function\"")
+        bool stayed = MainForm.IsOwnPage(core.Source) && state.Contains($"\"href\":\"https://{MainForm.Host}/index.html\"") && state.Contains("\"app\":\"function\"")
             && state.Contains("\"inline\":0") && state.Contains("\"handler\":0") && state.Contains("\"framed\":0") && state.Contains("\"fetched\":0")
             && eval == "refused/refused" && bridge.Contains("\"paused\"");
         sb.AppendLine($"leave the app: {(stayed ? "ok" : "FAIL")} — {attempts.Length} attempts ({string.Join(", ", attempts.Select(a => a.Name))}); eval {eval}; window at {core.Source}");

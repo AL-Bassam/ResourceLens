@@ -26,8 +26,17 @@ internal static class Program
     static int Main(string[] args)
     {
         // The elevated helper (one administrator action, then exit) is decided before anything else: in that mode
-        // no setting, data folder, environment variable or window of the app is touched. See ElevatedHelper.
+        // no setting, data folder, RESOURCELENS_* variable or window of the app is touched. See ElevatedHelper (and,
+        // for what the .NET runtime itself reads before this line, ARCHITECTURE.md 9.3).
         if (args.Length > 0 && args[0] == ElevatedHelper.Switch) return ElevatedHelper.RunProcess(args);
+
+        // Elevated (logon task, restart with rights, or anyone's UAC prompt): no switch that writes to a path from the
+        // command line or runs a diagnostic, except --selftest-admin. See ElevatedStart.
+        if (Native.IsUserAnAdmin() && ElevatedStart.RefusedSwitch(args) is { } refused)
+        {
+            Log.Write($"start refused: {refused} is not accepted by an elevated process");
+            return 2;
+        }
 
         // Inside another app's container our data folder would be redirected (split database): restart outside it.
         // Test runs on their own data folder are left alone.

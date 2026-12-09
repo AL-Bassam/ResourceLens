@@ -260,6 +260,7 @@ internal static class ServicesInfo
     public static List<object> List()
     {
         var list = new List<object>();
+        var hosts = new Dictionary<int, ServiceHost>(); // services sharing a process are looked up once
         foreach (var s in ServiceOps.Enumerate() ?? new())
         {
             int start = 3; bool delayed = false; string? descr = null, account = null;
@@ -274,9 +275,11 @@ internal static class ServicesInfo
                 prot = k is null ? null : k.GetValue("LaunchProtected") is int lp ? lp : 0;
             }
             catch { prot = null; }
-            // For display only (which buttons to show): the action itself is checked again from the service handle.
+            // For display only (which buttons to show): the action itself is checked again from the service handle. A
+            // host this unelevated app cannot read is left to the elevated helper, which refuses if it cannot either.
+            if (!hosts.TryGetValue(s.Pid, out var host)) hosts[s.Pid] = host = ServiceOps.Host(s.Pid);
             var verdict = ServicePolicy.NameLooksValid(s.Name)
-                ? ServicePolicy.Evaluate(s.Name, s.Type, s.State, s.ControlsAccepted, start, prot, null)
+                ? ServicePolicy.Evaluate(s.Name, s.Type, s.State, s.ControlsAccepted, start, prot, host)
                 : new ServiceVerdict("invalid", "invalid");
             list.Add(new
             {
