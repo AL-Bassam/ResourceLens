@@ -180,6 +180,9 @@ internal static unsafe class ProcNative
     static extern bool EnumChildWindows(IntPtr parent, delegate* unmanaged[Stdcall]<IntPtr, IntPtr, int> callback, IntPtr param);
 
     [DllImport("user32.dll")]
+    public static extern IntPtr GetShellWindow();
+
+    [DllImport("user32.dll")]
     public static extern bool IsWindow(IntPtr hwnd);
 
     [DllImport("user32.dll")]
@@ -297,7 +300,14 @@ internal static unsafe class ProcNative
     public struct RM_UNIQUE_PROCESS
     {
         public uint dwProcessId;
-        public long ProcessStartTime; // FILETIME
+        // a FILETIME is two 32-bit words: as one 64-bit field it would be aligned to 8 bytes and shift everything after it
+        public uint StartLow, StartHigh;
+
+        public long StartTime
+        {
+            readonly get => ((long)StartHigh << 32) | StartLow;
+            set { StartLow = (uint)value; StartHigh = (uint)((ulong)value >> 32); }
+        }
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

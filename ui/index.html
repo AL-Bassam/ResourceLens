@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="rules.css">
 <link rel="stylesheet" href="counters.css">
 <link rel="stylesheet" href="safety.css">
+<link rel="stylesheet" href="proc.css">
 </head>
 <body>
 <div class="app">
@@ -118,10 +119,12 @@
       <section class="page hidden" id="page-live">
         <div class="toolbar">
           <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><input id="liveSearch" data-i18n-ph="search"></div>
-          <div class="seg" id="liveView"><button data-v="apps" data-i18n="view.apps"></button><button data-v="details" data-i18n="view.details"></button></div>
+          <div class="seg" id="liveView"><button data-v="apps" data-i18n="view.apps"></button><button data-v="details" data-i18n="view.details"></button><button data-v="tree" data-i18n="pm.view.tree"></button></div>
           <button class="btn danger" id="btnEndTask" disabled><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg><span data-i18n="pa.endTask"></span></button>
           <div class="toolbar-note" id="liveNote"></div>
         </div>
+        <div class="pm-bar" id="pmBar"></div>
+        <div class="pm-banner hidden" id="pmBanner"></div>
         <div class="card flush"><div class="table-wrap" id="liveTable"></div></div>
       </section>
 
@@ -192,5 +195,6 @@
 <script src="network.js"></script>
 <script src="rules.js"></script>
 <script src="counters.js"></script>
+<script src="proc.js"></script>
 </body>
 </html>

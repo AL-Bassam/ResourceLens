@@ -196,6 +196,8 @@ internal static partial class SelfTest
             ok &= CheckPause(sb);
             ok &= CheckHelper(sb);
             ok &= CheckStoreUpgrade(sb);
+            // Phase 2: process management, on programs this test starts itself
+            ok &= CheckProc(sb);
         }
         catch (Exception ex) { sb.AppendLine("EXCEPTION " + ex); ok = false; }
         sb.AppendLine(ok ? "RESULT OK" : "RESULT FAIL");

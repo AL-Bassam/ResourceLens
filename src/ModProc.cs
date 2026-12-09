@@ -105,8 +105,9 @@ internal sealed class ProcFeature : IFeature
         var users = new List<object>(s.Procs.Count);
         foreach (var pr in s.Procs)
         {
-            var (name, mine) = ProcUsers.Of(pr.Pid, pr.Created);
-            users.Add(new { pid = pr.Pid, started = pr.Created, user = name, mine });
+            long started = ProcNative.FileTimeToUnixMs(pr.Created); // the sample carries the raw FILETIME; the page and every call use Unix ms
+            var (name, mine) = ProcUsers.Of(pr.Pid, started);
+            users.Add(new { pid = pr.Pid, started, user = name, mine });
         }
         return new { users, me = $"{Environment.UserDomainName}\\{Environment.UserName}", neverSuspend = ProcPolicy.NotSuspended };
     }
@@ -234,7 +235,7 @@ internal sealed class ProcFeature : IFeature
             {
                 var r = info[i];
                 uint pid = r.Process.dwProcessId;
-                long started = ProcNative.FileTimeToUnixMs(r.Process.ProcessStartTime);
+                long started = ProcNative.FileTimeToUnixMs(r.Process.StartTime);
                 // 1 = a window application, 3 = a service, others (console, explorer, critical) are shown without an end offer
                 string? why = pid > 4 && !ProcPolicy.IsSelf(pid)
                     ? ProcPolicy.Open(pid, started, ProcNative.PROCESS_TERMINATE, ProcAct.End, out var pr) is { } refused ? refused : DisposeAndNull(pr)
@@ -350,7 +351,7 @@ internal sealed class ProcFeature : IFeature
         if (rc != 0) { note = "start " + rc; return false; }
         try
         {
-            var procs = shells.Select(s => new ProcNative.RM_UNIQUE_PROCESS { dwProcessId = s.Pid, ProcessStartTime = (s.Started * 10_000) + 116444736000000000L }).ToArray();
+            var procs = shells.Select(s => new ProcNative.RM_UNIQUE_PROCESS { dwProcessId = s.Pid, StartTime = (s.Started * 10_000) + 116444736000000000L }).ToArray();
             rc = ProcNative.RmRegisterResources(session, 0, null, (uint)procs.Length, procs, 0, null);
             if (rc != 0) { note = "register " + rc; return false; }
             rc = ProcNative.RmShutdown(session, 0, IntPtr.Zero); // flags 0: ask, never force

@@ -29,7 +29,10 @@ internal static class ProcSuspend
 
     static readonly Dictionary<(uint, long), Entry> All = new();
     static readonly object Gate = new();
-    static string StatePath => Path.Combine(AppSettings.DataDir, "proc-suspended.json");
+    /// <summary>Tests keep the state file in a folder of their own, so a run never touches the user's data folder.</summary>
+    internal static string? StateDirOverride;
+    static string StateDir => StateDirOverride ?? AppSettings.DataDir;
+    static string StatePath => Path.Combine(StateDir, "proc-suspended.json");
 
     public sealed record Item(uint Pid, long Started, string Name, long Since, int Threads);
 
@@ -155,7 +158,7 @@ internal static class ProcSuspend
         try
         {
             if (All.Count == 0) { if (File.Exists(StatePath)) File.Delete(StatePath); return; }
-            Directory.CreateDirectory(AppSettings.DataDir);
+            Directory.CreateDirectory(StateDir);
             var saved = All.Values.Select(e => new Saved { Pid = e.Pid, Started = e.Started, Name = e.Name, Threads = e.Threads.Keys.ToList() }).ToList();
             string tmp = StatePath + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(saved));
