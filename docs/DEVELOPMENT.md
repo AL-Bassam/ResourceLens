@@ -24,15 +24,19 @@ For day-to-day work, `dotnet build` produces a Debug build in `bin\Debug`.
 
 | Switch | What it does |
 |---|---|
-| `--check=report.txt` | Full release check: calls every API method the window uses and serializes it the same way, writes both exports, opens every page in the real window, records JavaScript errors and takes pictures. Run it with `RESOURCELENS_DATADIR` pointing at a copy of the data. |
+| `--check=report.txt` | Full release check: calls every API method the window uses and serializes it the same way, writes both exports, opens every page in the real window, records JavaScript errors and takes pictures. It also checks that bad input is refused, that a paused recorder writes nothing while the modules keep running, and that the page cannot leave the app (`leave the app:` line). Run it with `RESOURCELENS_DATADIR` pointing at a copy of the data. |
 | `--check=… --shots --check-size=1440x900` | Same, plus a picture of every page at a fixed window size. The README screenshots are made this way. |
-| `--selftest` | Compares the native readers (processes, memory, CPU) with .NET's own APIs. |
+| `--selftest` | Compares the native readers (processes, memory, CPU) with .NET's own APIs; checks input validation, the recording pause, the elevated helper without elevation (refusals and dry runs only, nothing is started or stopped) and the history backup before a schema change (on a made-up database in `%TEMP%`). |
 | `--bench` | Measures the cost of each sampling component. |
-| `--probe-sensors` | Lists the sensor sources and GPU adapters found, with three readings, in `%TEMP%\resourcelens-sensors.txt`. |
-| `--selftest-admin` | Tests per-process network (ETW) and the elevated logon task; needs administrator rights. |
-| `--exit` | Asks the running copy to shut down cleanly (used by the installer). |
+| `--probe-sensors [--acpi=on\|off]` | Lists the sensor sources and GPU adapters found, with three readings, in `%TEMP%\resourcelens-sensors.txt`. Says whether the PC has a battery and whether the ACPI thermal zone is read. |
+| `--selftest-admin [--test-service=<name>]` | Tests per-process network (ETW), the elevated logon task and the elevated helper; needs administrator rights. A real service is started or stopped only when one is named, and is put back as it was. |
+| `--startup-trace=<file>` | Writes when each startup step finished (milliseconds since the process started). |
+| `--exit` | Asks the running copy to shut down cleanly (used by the installer). Waits for every `ResourceLens` process to end, including ones in other data folders. |
 | `--uninstall [--quiet]` | What *Installed apps* runs. |
-| `--devserver` (Debug only) | Serves the UI from `ui/` on disk at `http://localhost:5178` for fast UI work. |
+| `--devserver` (Debug only) | Serves the UI from `ui/` on disk at `http://localhost:5178` (or `RESOURCELENS_DEVPORT`) for fast UI work. |
+
+Not a test switch: `--elevated-op <op> [arg]` is the short-lived elevated helper (one action from a fixed list, then it
+exits; the result is its exit code). It must be the first argument. See `ARCHITECTURE.md` section 9.
 
 Reports are written to `%TEMP%`.
 
@@ -86,7 +90,14 @@ Combine it with `--check` to see how every page behaves without those readings.
 | `src/OverlayWindow.cs`, `src/HotkeyWindow.cs` | The gaming overlay and its hotkey |
 | `src/MainForm.cs`, `src/Api.cs` | The WebView2 window and its bridge to the page |
 | `src/Autostart.cs`, `src/Uninstaller.cs`, `src/Sandbox.cs` | Autostart (Run key or elevated logon task), uninstall, container detection |
+| `src/ElevatedHelper.cs`, `src/ElevatedClient.cs` | The short-lived elevated helper (`--elevated-op`): its fixed list of operations, and how the app starts it |
+| `src/ServiceControl.cs` | Which services may be started or stopped, and doing it through the Service Control Manager |
+| `src/StoreBackup.cs` | Schema version, and a checked backup of `history.db` before any schema change |
+| `src/RecordingPause.cs` | Pausing the recording (15 minutes, 1 hour, until restart, until resumed) |
+| `src/StartupTrace.cs` | Startup timing marks (`--startup-trace`) |
+| `ui/safety.*` | Pause control, privacy card, ACPI choice and notice, history backups, protected services |
 | `src/AppCheck.cs` | The `--check` release check |
+| `src/SelfTest.cs`, `src/SelfTestSafety.cs` | `--selftest`, `--selftest-admin`, `--bench`, `--probe-sensors` |
 | `setup/` | The installer |
 | `ui/` | The dashboard: HTML/CSS/JS, ECharts and the IBM Plex Sans Arabic font, all local |
 
@@ -100,3 +111,5 @@ Combine it with `--check` to see how every page behaves without those readings.
 | `features.db` | The add-on modules' data. |
 | `settings.json` | Settings. |
 | `errors.log` | Errors, if any. |
+| `history.backup-v<N>-<yyyyMMdd-HHmmss>.db` | A copy of `history.db` taken before a schema change (the two newest are kept). Can be deleted from Settings → Data. |
+| `elevated.log` (`elevated.old.log`) | Every request the app made to the elevated helper and its result. |
