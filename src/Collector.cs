@@ -208,7 +208,7 @@ public sealed class Collector : IDisposable
                 if (!paused && _pausedNids.Count > 0) _pausedNids.Clear();
                 wasPaused = paused;
                 pauseEpoch = epoch;
-                Sample(s, scanner, now, primed && !gap ? dt : 0, record, paused);
+                Sample(s, scanner, now, primed && !gap ? dt : 0, record, paused, epoch);
                 if (traced < 2) StartupTrace.Mark(traced++ == 0 ? "rec: primed" : "rec: first stored sample");
                 _lastTick = now;
                 primed = true;
@@ -352,11 +352,17 @@ public sealed class Collector : IDisposable
     /// <param name="dt">Milliseconds since the previous sample; 0 = this one only primes the deltas.</param>
     /// <param name="record">Write this sample to the history (false while paused, and for the samples bordering a pause).</param>
     /// <param name="paused">The user has paused recording right now (shown in the live view).</param>
-    void Sample(AppSettings s, ProcessScanner scanner, long now, long dt, bool record, bool paused)
+    /// <param name="epoch">The pause counter when this sample began (<see cref="RecordingPause.Epoch"/>).</param>
+    void Sample(AppSettings s, ProcessScanner scanner, long now, long dt, bool record, bool paused, int epoch)
     {
         bool store = dt > 0;       // deltas are valid: build the live view, run the modules and the alerts
         record &= store;           // … and, unless paused, write it
         double dtSec = dt / 1000.0;
+        // A sample takes a while, and the pause can be pressed in the middle of it. Looked at again right before each
+        // thing a paused recording must not have (new application names, the window title, the stored sample): once
+        // the pause is pressed, nothing more of this sample is read for, or written to, the history.
+        bool StillRecording() => record = record && RecordingPause.Epoch == epoch
+            && !RecordingPause.IsPaused(_settings(), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
 
         // ---- system CPU ----
         double? cpu = null;
@@ -429,6 +435,7 @@ public sealed class Collector : IDisposable
 
         // ---- application ids + metadata ----
         var aggs = byName.Values.ToList();
+        StillRecording();
         foreach (var a in aggs)
         {
             if (record)
@@ -509,7 +516,7 @@ public sealed class Collector : IDisposable
                 {
                     // The title is not even read when titles are off, for an application on the exclusion list, or
                     // while recording is paused: what is never read cannot be stored, shown or exported.
-                    string? title = record && s.RecordWindowTitles && !noTitles.Contains(fp.Name) ? Native.GetWindowTitle(hwnd) : null;
+                    string? title = StillRecording() && s.RecordWindowTitles && !noTitles.Contains(fp.Name) ? Native.GetWindowTitle(hwnd) : null;
                     if (record) fgIid = EnsureIid(fp);
                     if (!string.IsNullOrWhiteSpace(title) && fgIid is { } iid)
                     {
@@ -566,7 +573,7 @@ public sealed class Collector : IDisposable
         };
         Latest = live;
 
-        if (record) Persist(s, live, sens, aggs, procs, now, dt, fgIid, fgTitle, perProcNet, EnsureIid);
+        if (StillRecording()) Persist(s, live, sens, aggs, procs, now, dt, fgIid, fgTitle, perProcNet, EnsureIid);
 
         if (Features.Any)
         {
