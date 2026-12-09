@@ -10,7 +10,7 @@ namespace ResourceLens;
 /// </summary>
 internal sealed class StoreUpgradeException(string reason, string? detail) : Exception($"history file not upgraded: backup failed ({reason}{(detail is null ? "" : ": " + detail)})")
 {
-    /// <summary>"no-space", "write-failed" or "verify-failed".</summary>
+    /// <summary>"no-space", "corrupt" (the history file itself is damaged), "write-failed" or "verify-failed".</summary>
     public string Reason { get; } = reason;
     public string? Detail { get; } = detail;
 }
@@ -25,7 +25,8 @@ internal sealed class StoreUpgradeException(string reason, string? detail) : Exc
 ///   * to "history.backup.tmp", then made a single self-contained file (no -wal beside it), checked with quick_check,
 ///     and only then renamed to history.backup-v&lt;old version&gt;-&lt;time&gt;.db — a half-written copy never carries a
 ///     backup's name;
-///   * only if the disk has room for it; the newest <see cref="KeepBackups"/> are kept, older ones removed.
+///   * only if the disk has room for it; the newest <see cref="KeepBackups"/> are kept (newest by the file's own UTC
+///     time, never by the local time in its name), older ones removed — the one just made is never among them.
 /// No copy, no change: the schema is left exactly as it was. If this version can still record into the old schema it
 /// does so and tries again at the next start; if it cannot, <see cref="StoreUpgradeException"/> stops the start with a
 /// clear message. A file that needs no change is never copied.
@@ -48,7 +49,9 @@ public sealed partial class Store
     const long BackupHeadroom = 128L * 1048576;
 
     const string BackupTemp = "history.backup.tmp";
-    static readonly Regex BackupName = new(@"^history\.backup-v(\d{1,4})-(\d{8}-\d{6})\.db$", RegexOptions.CultureInvariant);
+    // ASCII digits only and the very end of the name (\z, not $, which also matches before a final newline): a name
+    // with other digits or a trailing line break is not a backup's, so it is neither listed, parsed nor deleted.
+    static readonly Regex BackupName = new(@"^history\.backup-v([0-9]{1,4})-([0-9]{8}-[0-9]{6})\.db\z", RegexOptions.CultureInvariant);
 
     static readonly string[] Tables = { "sys", "names", "proc", "inst", "iproc", "strings", "events" };
     static readonly string[] Indexes = { "proc_nid_ts", "inst_nid", "sys_boot", "events_ts" };
@@ -161,11 +164,11 @@ public sealed partial class Store
         catch (Exception ex) when (ex is not StoreUpgradeException)
         {
             Log.Write($"database: schema v{state.Version} left unchanged, the migration failed (backup kept as {Path.GetFileName(backup)})", ex);
-            Prune(Path.GetDirectoryName(dbPath)!); // a start that fails here again and again must not fill the disk with copies
+            Prune(Path.GetDirectoryName(dbPath)!, backup); // a start that fails here again and again must not fill the disk with copies
             if (!state.Recordable) throw new StoreUpgradeException("migrate-failed", ex.Message);
             return new(state.Version, state.Version, backup, bytes, backupMs, "migrate-failed", ex.Message);
         }
-        Prune(Path.GetDirectoryName(dbPath)!);
+        Prune(Path.GetDirectoryName(dbPath)!, backup);
         Log.Write($"database: schema v{state.Version} -> v{SchemaVersion}; backup {Path.GetFileName(backup)} ({bytes / 1048576} MB in {backupMs} ms), migration {sw.ElapsedMilliseconds - backupMs} ms");
         return new(state.Version, SchemaVersion, backup, bytes, backupMs, null, null);
     }
@@ -224,7 +227,7 @@ public sealed partial class Store
                     c.BackupDatabase(dest);
                 }
             }
-            catch (Exception ex) { TryDelete(tmp); return (null, 0, ex is SqliteException { SqliteErrorCode: 13 } ? "no-space" : "write-failed", ex.Message); }
+            catch (Exception ex) { TryDelete(tmp); return (null, 0, BackupFailure(ex), ex.Message); }
 
             // The copy carries the source's WAL flag. Turn it into one self-contained file, then read every page of it.
             string? check;
@@ -254,6 +257,16 @@ public sealed partial class Store
         }
     }
 
+    /// <summary>Why the online backup itself failed: the disk, the history file being damaged, or anything else.</summary>
+    internal static string BackupFailure(Exception ex) => ex is SqliteException se
+        ? (se.SqliteErrorCode & 0xFF) switch
+        {
+            13 /* SQLITE_FULL */ => "no-space",
+            11 /* SQLITE_CORRUPT */ or 26 /* SQLITE_NOTADB */ => "corrupt",
+            _ => "write-failed",
+        }
+        : "write-failed";
+
     static void DeleteWithSideFiles(string path)
     {
         foreach (var suffix in new[] { "", "-wal", "-shm", "-journal" })
@@ -266,28 +279,48 @@ public sealed partial class Store
             try { File.Delete(path + suffix); } catch { }
     }
 
-    /// <summary>Removes all but the newest <see cref="KeepBackups"/> backups (the name carries the time).</summary>
-    static void Prune(string dir)
+    /// <summary>
+    /// Removes all but the newest <see cref="KeepBackups"/> backups. <paramref name="keep"/> — the backup this start
+    /// has just made — is never removed, whatever the times of the others say (a clock set back, a copied file).
+    /// </summary>
+    internal static void Prune(string dir, string? keep)
     {
         try
         {
-            foreach (var old in Backups(dir).Skip(KeepBackups))
+            string? kept = keep is null ? null : Path.GetFileName(keep);
+            var others = Backups(dir).Where(b => !string.Equals(b.File, kept, StringComparison.OrdinalIgnoreCase));
+            foreach (var old in others.Skip(kept is null ? KeepBackups : KeepBackups - 1))
                 try { File.Delete(Path.Combine(dir, old.File)); } catch (Exception ex) { Log.Write("database: old backup", ex); }
         }
         catch (Exception ex) { Log.Write("database: old backups", ex); }
     }
 
-    /// <summary>The kept backups, newest first.</summary>
+    /// <summary>
+    /// The kept backups, newest first: by the file's last-write time in UTC (set when the copy was written, unaffected
+    /// by time zones and daylight saving), then by name. A file that cannot be read is left out; it never breaks the list.
+    /// </summary>
     internal static List<(string File, long Size, int Version, string Stamp)> Backups(string dir)
     {
-        var list = new List<(string File, long Size, int Version, string Stamp)>();
-        if (!Directory.Exists(dir)) return list;
-        foreach (var path in Directory.GetFiles(dir, "history.backup-v*.db"))
+        var list = new List<(string File, long Size, int Version, string Stamp, DateTime Utc)>();
+        try
         {
-            var m = BackupName.Match(Path.GetFileName(path));
-            if (m.Success) list.Add((Path.GetFileName(path), new FileInfo(path).Length, int.Parse(m.Groups[1].Value), m.Groups[2].Value));
+            if (!Directory.Exists(dir)) return new();
+            foreach (var path in Directory.EnumerateFiles(dir, "history.backup-v*.db"))
+            {
+                try
+                {
+                    string file = Path.GetFileName(path);
+                    var m = BackupName.Match(file);
+                    if (!m.Success || !int.TryParse(m.Groups[1].Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int version)) continue;
+                    var info = new FileInfo(path);
+                    list.Add((file, info.Length, version, m.Groups[2].Value, info.LastWriteTimeUtc));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
         }
-        return list.OrderByDescending(b => b.Stamp, StringComparer.Ordinal).ToList();
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return list.OrderByDescending(b => b.Utc).ThenByDescending(b => b.File, StringComparer.Ordinal)
+            .Select(b => (b.File, b.Size, b.Version, b.Stamp)).ToList();
     }
 
     /// <summary>
