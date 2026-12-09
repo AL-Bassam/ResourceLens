@@ -48,6 +48,18 @@ internal static partial class SelfTest
         return p.ExitCode;
     }
 
+    /// <summary>As <see cref="HelperChild"/>, but through ShellExecuteEx like <see cref="ElevatedClient"/> (no "runas" verb).</summary>
+    static int ShellChild(params string[] request)
+    {
+        var psi = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden };
+        psi.ArgumentList.Add(ElevatedHelper.Switch);
+        foreach (var a in request) psi.ArgumentList.Add(a);
+        using var p = Process.Start(psi);
+        if (p is null) return int.MinValue + 1;
+        if (!p.WaitForExit(70_000)) { try { p.Kill(); } catch { } return int.MinValue; }
+        return p.ExitCode;
+    }
+
     static int Dry(params string[] request) => ElevatedHelper.Execute(request, dryRun: true, requireElevation: false);
 
     static string J(object? o) => System.Text.Json.JsonSerializer.Serialize(o);
@@ -181,6 +193,11 @@ internal static partial class SelfTest
         c.Code("child: wildcard as a service name", HelperChild("service.stop", "*"), ElevatedHelper.BadArgument);
         c.Code("child: argument for an operation that takes none", HelperChild("autostart.register", "x"), ElevatedHelper.BadArgument);
         c.Code("child: nothing is looked at without elevation", HelperChild("service.stop", NoSuchService), admin ? ElevatedHelper.Gone : ElevatedHelper.NotElevated);
+        // Started the way ElevatedClient starts it (ShellExecuteEx with ArgumentList), only without the "runas" verb:
+        // the request must arrive whole, including an argument with a space.
+        c.Code("shell-started child gets its arguments", ShellChild("service.stop", NoSuchService), admin ? ElevatedHelper.Gone : ElevatedHelper.NotElevated);
+        // (split at the space, this would be two arguments and the answer 11)
+        c.Code("shell-started child: a space stays inside its argument", ShellChild("service.stop", "a b"), admin ? ElevatedHelper.Gone : ElevatedHelper.NotElevated);
 
         // The same code path in this process.
         c.Code("text checks come before the elevation check", ElevatedHelper.Execute(["nope"], dryRun: false, requireElevation: true), ElevatedHelper.UnknownOp);

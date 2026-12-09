@@ -158,7 +158,7 @@ internal sealed class RulesFeature : IFeature
             _pb.Sample(s, _cfg.ProBalance, _pbSkip, ref ev);
             if (_planOrder.Count > 0 || _planRule is not null) PlanStep(s.Procs, s.Ts, ref ev);
         }
-        if (ev is not null) WriteEvents(ev);
+        if (ev is not null) WriteEvents(ev, s.Recording);
     }
 
     public void OnMaintain(long cutMs)
@@ -402,8 +402,11 @@ internal sealed class RulesFeature : IFeature
         q.ExecuteNonQuery();
     }
 
-    void WriteEvents(List<RuleEvent> ev)
+    /// <param name="recording">False for a sample taken while recording is paused.</param>
+    void WriteEvents(List<RuleEvent> ev, bool recording = true)
     {
+        // Recording paused: the rules keep acting, but the activity log is history too (which app ran, and when).
+        if (!recording || RecordingPause.IsPaused(_host.Settings, Now)) return;
         try
         {
             _host.Db.Write((c, tx) =>
