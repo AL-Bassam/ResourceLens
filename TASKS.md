@@ -109,16 +109,16 @@
 
 ## المرحلة 2 — إدارة العمليات (1.5.0)
 
-- [ ] ت2.1 هيكل الوحدة: `src/ModProc.cs` (‏`IFeature`، المعرّف `proc`، تسجيل بـ `[ModuleInitializer]`)، `src/ModProcNative.cs`، `ui/proc.js`، `ui/proc.css`، ووسماهما في `ui/index.html`.
-- [ ] ت2.2 نموذج التحديد في `ui/app.js`: `state.liveSel` (السطر 1014) من عنصر واحد إلى مجموعة، ومعالجات النقر (الأسطر 1085–1105) و`#btnEndTask` ومفتاح Delete (الأسطر 2174–2179)، مع نقطة ربط تستخدمها `proc.js`. أقل عدد أسطر ممكن.
-- [ ] ت2.3 م2.1 `proc.bulk`: الإجراءات الجماعية عبر `ProcessControl` الموجود (`src/TaskManager.cs` الأسطر 37–111) مع `Guard` لكل PID ورفض `realtime`؛ واجهة العدّ والتأكيد والنتيجة.
-- [ ] ت2.4 م2.2 عرض الشجرة: زر ثالث في `#liveView`، بناء الشجرة من `parentPid` في اللقطة الحية، الطي والبحث والفرز.
-- [ ] ت2.5 م2.3 `proc.suspend`/`proc.resume`: تعداد الخيوط، `OpenThread` + `SuspendThread`/`ResumeThread`، حارس `Guard` + نفس المستخدم + ليست جلسة 0. اختبار على عملية اختبار يشغّلها الاختبار نفسه.
-- [ ] ت2.6 م2.7 `proc.users` والعمود والتجميع.
-- [ ] ت2.7 م2.4 `proc.windows` و`proc.window` (الإجراءات حسب س15)، وطريقة الجسر `pickWindow` في `MainForm.OnMessage` (`src/MainForm.cs` الأسطر 173–205).
-- [ ] ت2.8 م2.5 `proc.lockers` (Restart Manager) وطريقة الجسر `pickFile`؛ اختبار في `--selftest`: ملف مؤقت يفتحه الاختبار ويتأكد أن PID الاختبار في القائمة.
-- [ ] ت2.9 م2.6 `proc.restartExplorer` بتأكيد. يُختبر يدوياً فقط (لا يُشغَّل آلياً على جهاز المستخدم).
-- [ ] ت2.10 `AppCheck`: دوال القراءة (`proc.users`، `proc.windows`). معايير الإنجاز الستة.
+- [x] ت2.1 هيكل الوحدة: `src/ModProc.cs` (‏`IFeature`، المعرّف `proc`، تسجيل بـ `[ModuleInitializer]`)، `src/ModProcNative.cs`، `ui/proc.js`، `ui/proc.css`، ووسماهما في `ui/index.html`. **مبني:** `ModProc.cs`، `ModProcNative.cs`، `ModProcPolicy.cs`، `ModProcSuspend.cs`، `ModProcWindows.cs`، `ui/proc.js`، `ui/proc.css`.
+- [x] ت2.2 نموذج التحديد في `ui/app.js`: `state.liveSel` (السطر 1014) من عنصر واحد إلى مجموعة، ومعالجات النقر (الأسطر 1085–1105) و`#btnEndTask` ومفتاح Delete (الأسطر 2174–2179)، مع نقطة ربط تستخدمها `proc.js`. أقل عدد أسطر ممكن. **مبني بلا تعديل في `ui/app.js`:** `proc.js` يلتف على `renderLive` ويعترض النقر والقائمة في طور الالتقاط، ويملك مجموعة التحديد بنفسه؛ `state.liveSel` يبقى مفرداً لآخر نقرة.
+- [x] ت2.3 م2.1 `proc.bulk`: الإجراءات الجماعية عبر `ProcessControl` الموجود (`src/TaskManager.cs` الأسطر 37–111) مع `Guard` لكل PID ورفض `realtime`؛ واجهة العدّ والتأكيد والنتيجة. **مبني:** بسياسة مشتركة `ProcPolicy` (هوية بـ PID + وقت البدء، مقبض واحد للفحص والتنفيذ).
+- [x] ت2.4 م2.2 عرض الشجرة: زر ثالث في `#liveView`، بناء الشجرة من `parentPid` في اللقطة الحية، الطي والبحث والفرز. **مبني:** جدول أصلي قابل للطي (لا ECharts)؛ المبررات في `ARCHITECTURE.md` القسم 13.
+- [x] ت2.5 م2.3 `proc.suspend`/`proc.resume`: تعداد الخيوط، `OpenThread` + `SuspendThread`/`ResumeThread`، حارس `Guard` + نفس المستخدم + ليست جلسة 0. اختبار على عملية اختبار يشغّلها الاختبار نفسه. **مبني ومختبر** على عمليات يشغّلها الاختبار نفسه (`--selftest`: 95 فحصاً في مجموعة «process management»).
+- [x] ت2.6 م2.7 `proc.users` والعمود والتجميع. **مبني:** تجميع وتلميح بالمستخدم؛ لا عمود مستقل (انحراف موثّق في `DESIGN.md` القسم 6).
+- [x] ت2.7 م2.4 `proc.windows` و`proc.window` (الإجراءات حسب س15)، وطريقة الجسر `pickWindow` في `MainForm.OnMessage` (`src/MainForm.cs` الأسطر 173–205). **مبني؛ السحب بالفأرة «غير مُتحقَّق» آلياً** (خطوات اليدوي في `PROGRESS.md`).
+- [x] ت2.8 م2.5 `proc.lockers` (Restart Manager) وطريقة الجسر `pickFile`؛ اختبار في `--selftest`: ملف مؤقت يفتحه الاختبار ويتأكد أن PID الاختبار في القائمة. **مبني ومختبر** في `--selftest` و`--check` (برنامج يشغّله الاختبار يمسك الملف).
+- [x] ت2.9 م2.6 `proc.restartExplorer` بتأكيد. يُختبر يدوياً فقط (لا يُشغَّل آلياً على جهاز المستخدم). **مبني؛ إعادة التشغيل الفعلية «غير مُتحقَّق»** (لم تُشغَّل على الجهاز؛ طريق التأكيد والرفض مختبر).
+- [x] ت2.10 `AppCheck`: دوال القراءة (`proc.users`، `proc.windows`). معايير الإنجاز الستة. **مبني:** `--check` يغطي كل دوال `proc.*` وطبقة الصفحة؛ معايير الإنجاز ونتائجها في `PROGRESS.md`.
 
 ---
 
