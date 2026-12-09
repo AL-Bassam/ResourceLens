@@ -21,6 +21,7 @@ internal sealed class MainForm : Form
     readonly Api _api;
     readonly WebView2 _web;
     bool _ready, _checking;
+    WindowPicker? _picker;
 
     public MainForm(TrayApp app)
     {
@@ -260,6 +261,8 @@ internal sealed class MainForm : Form
                 "restartAsAdmin" => Do(Program.RestartElevated),
                 "exitApp" => Do(_app.ExitApp),
                 "saveSettings" => SaveSettings(p),
+                "pickWindow" => (_picker ??= new WindowPicker((name, data) => Post(new { @event = name, data }))).Handle(p),
+                "pickFile" => PickFile(),
                 // Data queries run off the UI thread
                 _ => await Task.Run(() => _api.Query(method, p)),
             };
@@ -281,6 +284,15 @@ internal sealed class MainForm : Form
         var result = _api.SaveSettings(p);
         Native.SetDarkTitleBar(Handle, _app.Settings.Theme != "light");
         return result;
+    }
+
+    /// <summary>"Which program holds this file?": the user picks one FILE in the system dialog; only a local drive path is handed back.</summary>
+    object PickFile()
+    {
+        using var dlg = new OpenFileDialog { CheckFileExists = true, CheckPathExists = true, Multiselect = false, DereferenceLinks = true, Title = "ResourceLens" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return new { ok = false, error = "cancelled" };
+        if (!IconUtil.IsLocalFile(dlg.FileName) || !File.Exists(dlg.FileName)) return new { ok = false, error = "invalid" };
+        return new { ok = true, path = dlg.FileName };
     }
 
     object? ExportCsv(JsonElement p)
@@ -329,6 +341,7 @@ internal sealed class MainForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         _ready = false;
+        _picker?.Dispose();
         _web.Dispose();
         base.OnFormClosed(e);
     }

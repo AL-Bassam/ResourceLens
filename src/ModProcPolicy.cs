@@ -1,0 +1,191 @@
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+
+namespace ResourceLens;
+
+internal enum ProcAct { End, Adjust, Suspend, Window }
+
+/// <summary>An opened process that has been proved to be the one the page named.</summary>
+internal sealed class OpenProc : IDisposable
+{
+    public IntPtr H;
+    public uint Pid;
+    public long Started;
+    /// <summary>Image name without ".exe" ("notepad").</summary>
+    public string Name = "";
+
+    public IntPtr Release() { var h = H; H = IntPtr.Zero; return h; }
+    public void Dispose() { if (H != IntPtr.Zero) { Native.CloseHandle(H); H = IntPtr.Zero; } }
+}
+
+/// <summary>
+/// Which processes ResourceLens may act on from the process-management features, and how a process is named safely.
+/// A process is named by its PID and its start time together (a PID alone can be reused by another program after the
+/// first one exits). Everything is checked against the live process on the handle that is then used for the action.
+/// <para>
+/// Refused for every action: ResourceLens itself (and any other ResourceLens.exe) and its WebView2 processes; the
+/// kernel's critical processes (the <c>IsProcessCritical</c> flag, and the same name list as "End task" has);
+/// processes of other users, of the system accounts, or in the system session 0. For suspending, in addition, the
+/// shell and session infrastructure listed in <see cref="NotSuspended"/>.
+/// </para>
+/// </summary>
+internal static class ProcPolicy
+{
+    /// <summary>
+    /// Processes that are never suspended, by image name without ".exe": the desktop shell and what draws it (a frozen
+    /// one leaves no taskbar, Start menu, or input method), the session's own infrastructure, service hosts (per-user
+    /// services run in svchost inside the user's session), and the security components. A name list is a judgement,
+    /// not Microsoft's list; the owner and the critical flag are checked as well.
+    /// </summary>
+    public static readonly string[] NotSuspended =
+    {
+        "explorer", "dwm", "csrss", "winlogon", "wininit", "smss", "services", "lsass", "LsaIso", "fontdrvhost", "LogonUI", "userinit",
+        "sihost", "svchost", "ctfmon", "taskhostw", "RuntimeBroker", "ApplicationFrameHost", "ShellExperienceHost", "StartMenuExperienceHost",
+        "SearchHost", "SearchApp", "TextInputHost", "LockApp", "ShellHost", "audiodg", "spoolsv",
+        "SecurityHealthSystray", "SecurityHealthService", "MsMpEng", "NisSrv", "MpDefenderCoreService", "MsSense", "SgrmBroker",
+    };
+
+    static readonly HashSet<string> NotSuspendedSet = new(NotSuspended, StringComparer.OrdinalIgnoreCase);
+
+    public static bool IsShellName(string name) => NotSuspendedSet.Contains(name);
+
+    /// <summary>The user running ResourceLens (binary SID).</summary>
+    public static byte[] MySid { get; } = WindowsIdentity.GetCurrent().User is { } u ? Bytes(u) : Array.Empty<byte>();
+
+    static byte[] Bytes(SecurityIdentifier sid) { var b = new byte[sid.BinaryLength]; sid.GetBinaryForm(b, 0); return b; }
+
+    /// <summary>True for the process this app runs in.</summary>
+    public static bool IsSelf(uint pid) => pid == (uint)Environment.ProcessId;
+
+    /// <summary>
+    /// Opens <paramref name="pid"/> with <paramref name="access"/> and proves it started at <paramref name="startedMs"/>.
+    /// Returns null on success, else a short code the page translates: invalid, not-running, changed (the PID now belongs
+    /// to another process), access-denied, or a refusal from <see cref="Refuse"/>.
+    /// </summary>
+    public static string? Open(uint pid, long startedMs, uint access, ProcAct act, out OpenProc? proc)
+    {
+        proc = null;
+        if (pid <= 4) return "critical";
+        IntPtr h = Native.OpenProcess(access | ProcNative.PROCESS_QUERY_LIMITED_INFORMATION | ProcNative.SYNCHRONIZE, false, pid);
+        bool full = h != IntPtr.Zero;
+        if (!full)
+        {
+            int err = Marshal.GetLastWin32Error();
+            if (err == 87 /* ERROR_INVALID_PARAMETER: no such process */) return "not-running";
+            // Not allowed to act on it: say why when the reason is a rule, and "access-denied" when it is Windows.
+            h = Native.OpenProcess(ProcNative.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (h == IntPtr.Zero) return err == 5 ? "access-denied" : "failed";
+        }
+        var p = new OpenProc { H = h, Pid = pid };
+        try
+        {
+            if (ProcNative.WaitForSingleObject(h, 0) == 0) return "not-running"; // exited; the handle outlives it
+            long created = ProcNative.CreatedMs(h);
+            if (created == 0) return "failed";
+            if (created != startedMs) return "changed";
+            p.Started = created;
+            string image = ProcNative.ImageName(h) ?? "";
+            p.Name = image.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? image[..^4] : image;
+            if (Refuse(h, pid, created, p.Name, act) is { } why) return why;
+            if (!full) return "access-denied";
+            proc = p;
+            p = null!;
+            return null;
+        }
+        finally { p?.Dispose(); }
+    }
+
+    /// <summary>The rules above for one opened process (null = allowed).</summary>
+    public static string? Refuse(IntPtr h, uint pid, long created, string name, ProcAct act)
+    {
+        if (pid <= 4) return "critical";
+        if (IsSelf(pid) || name.Equals("ResourceLens", StringComparison.OrdinalIgnoreCase)) return "self";
+        if (name.Equals("msedgewebview2", StringComparison.OrdinalIgnoreCase) && IsDescendantOfSelf(h, created)) return "self";
+        if (ProcNative.IsProcessCritical(h, out int critical) && critical != 0) return "critical";
+        if (ProcessControl.IsCriticalName(name)) return "critical";
+        if (ProcNative.ProcessIdToSessionId(pid, out uint session) && session == 0) return "session0";
+        byte[]? sid = ProcNative.UserSid(h);
+        if (sid is null) return "access-denied"; // the owner cannot be read: not provably the user's own
+        if (!sid.AsSpan().SequenceEqual(MySid)) return "not-yours";
+        if (act == ProcAct.Suspend && IsShellName(name)) return "shell";
+        return null;
+    }
+
+    /// <summary>Is this process one of ResourceLens's own descendants (WebView2's browser, GPU, renderer… processes)?</summary>
+    static bool IsDescendantOfSelf(IntPtr h, long created)
+    {
+        uint cur = ProcNative.ParentOf(h);
+        long curCreated = created;
+        for (int depth = 0; depth < 12 && cur > 4; depth++)
+        {
+            if (IsSelf(cur)) return ProcNative.SelfCreatedMs <= curCreated;
+            IntPtr ph = Native.OpenProcess(ProcNative.PROCESS_QUERY_LIMITED_INFORMATION, false, cur);
+            if (ph == IntPtr.Zero) return false;
+            try
+            {
+                long parentCreated = ProcNative.CreatedMs(ph);
+                if (parentCreated == 0 || parentCreated > curCreated) return false; // that PID was reused: the real parent is gone
+                curCreated = parentCreated;
+                cur = ProcNative.ParentOf(ph);
+            }
+            finally { Native.CloseHandle(ph); }
+        }
+        return false;
+    }
+}
+
+/// <summary>
+/// Who owns a process, for the "user" column and the grouping (display only; ownership for acting is
+/// <see cref="ProcPolicy.Refuse"/>). Names of well-known and service accounts come from Windows' local account lookup; for
+/// another ordinary account (a domain SID) the lookup could ask a domain controller, so only its short SID is shown.
+/// </summary>
+internal static class ProcUsers
+{
+    static readonly Dictionary<(uint, long), (string? Name, bool Mine)> Cache = new();
+    static readonly Dictionary<string, string> SidNames = new();
+    static readonly object Gate = new();
+
+    public static (string? Name, bool Mine) Of(uint pid, long startedMs)
+    {
+        if (pid <= 4) return pid == 4 ? ("NT AUTHORITY\\SYSTEM", false) : (null, false);
+        lock (Gate)
+            if (Cache.TryGetValue((pid, startedMs), out var hit)) return hit;
+        (string? Name, bool Mine) result = (null, false);
+        IntPtr h = Native.OpenProcess(ProcNative.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (h != IntPtr.Zero)
+        {
+            try
+            {
+                // only a process that is still the one the page named (a PID may have been reused since)
+                if (ProcNative.CreatedMs(h) == startedMs && ProcNative.UserSid(h) is { } sid)
+                    result = (NameOfSid(sid), sid.AsSpan().SequenceEqual(ProcPolicy.MySid));
+                else if (ProcNative.CreatedMs(h) != startedMs) return (null, false); // not cached: the answer is for another process
+            }
+            finally { Native.CloseHandle(h); }
+        }
+        lock (Gate)
+        {
+            if (Cache.Count > 4000) Cache.Clear();
+            Cache[(pid, startedMs)] = result;
+        }
+        return result;
+    }
+
+    public static string NameOfSid(byte[] sidBytes)
+    {
+        var sid = new SecurityIdentifier(sidBytes, 0);
+        string value = sid.Value;
+        if (sidBytes.AsSpan().SequenceEqual(ProcPolicy.MySid)) return $"{Environment.UserDomainName}\\{Environment.UserName}";
+        lock (Gate) if (SidNames.TryGetValue(value, out var cached)) return cached;
+        string name;
+        if (value.StartsWith("S-1-5-21-", StringComparison.Ordinal))
+            name = "S-1-5-21-…-" + value[(value.LastIndexOf('-') + 1)..]; // another ordinary account: no lookup (it could reach a domain controller)
+        else
+        {
+            try { name = ((NTAccount)sid.Translate(typeof(NTAccount))).Value; }
+            catch { name = value; }
+        }
+        lock (Gate) SidNames[value] = name;
+        return name;
+    }
+}

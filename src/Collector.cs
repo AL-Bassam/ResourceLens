@@ -23,6 +23,8 @@ public sealed class LiveInstance
     public int Handles { get; set; }
     public int Priority { get; set; }
     public uint ParentPid { get; set; }
+    /// <summary>Process start time (Unix ms): with the PID it names one process for good, so a reused PID is never acted on.</summary>
+    public long Started { get; set; }
 }
 
 public sealed class LiveProcess
@@ -568,6 +570,7 @@ public sealed class Collector : IDisposable
                     IoR = m.IoR / dtSec, IoW = m.IoW / dtSec,
                     NetRx = perProcNet ? m.NetRx / dtSec : null, NetTx = perProcNet ? m.NetTx / dtSec : null,
                     Threads = m.Threads, Handles = m.Handles, Priority = m.Priority, ParentPid = m.ParentPid,
+                    Started = m.Inst.CreatedMs,
                 }).ToList() : null,
             }).ToList(),
         };

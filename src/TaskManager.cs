@@ -17,6 +17,9 @@ internal static unsafe class ProcessControl
         "services", "lsass", "LsaIso", "fontdrvhost", "dwm",
     };
 
+    /// <summary>The same list as <see cref="Guard"/>, by image name without ".exe" (the process-management module shares it).</summary>
+    internal static bool IsCriticalName(string name) => Critical.Contains(name);
+
     static object Fail(string code, string? detail = null) => new { ok = false, error = code, detail };
 
     static object? Guard(Process p)
