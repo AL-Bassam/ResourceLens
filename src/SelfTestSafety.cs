@@ -82,6 +82,16 @@ internal static partial class SelfTest
                      "https://resourcelens.app/", "https://resourcelens.example.app/" })
             c.That("foreign address refused: " + uri, !MainForm.IsOwnPage(uri));
         c.That("null address refused", !MainForm.IsOwnPage(null));
+        // The page reaches its own files by relative address only: no embedded UI file names the host (old or new).
+        var uiFiles = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceNames().Where(n => n.StartsWith("ui/", StringComparison.Ordinal)).ToList();
+        var naming = uiFiles.Where(n =>
+        {
+            using var s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream(n);
+            if (s is null || !(n.EndsWith(".js") || n.EndsWith(".html") || n.EndsWith(".css"))) return false;
+            string text = new StreamReader(s).ReadToEnd();
+            return text.Contains("resourcelens.app", StringComparison.OrdinalIgnoreCase) || text.Contains(MainForm.Host, StringComparison.OrdinalIgnoreCase);
+        }).ToList();
+        c.That($"no UI file names the page's host ({uiFiles.Count} embedded files)", uiFiles.Count > 10 && naming.Count == 0, string.Join(", ", naming));
 
         // file paths handed back by the page
         c.That("local path", IconUtil.IsLocalFile(@"C:\Windows\explorer.exe"));
