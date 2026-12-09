@@ -432,7 +432,15 @@ internal static partial class SelfTest
         {
             uint? State() => ServiceOps.Enumerate()?.Where(s => string.Equals(s.Name, testService, StringComparison.OrdinalIgnoreCase)).Select(s => (uint?)s.State).FirstOrDefault();
             uint? before = State();
-            sb.AppendLine($"  service {testService}: state before = {before?.ToString() ?? "not found"} (1 stopped, 4 running)");
+            sb.AppendLine($"  service {testService}: state before = {before?.ToString() ?? "not found"} (1 stopped, 2 start pending, 3 stop pending, 4 running)");
+            // Each real request with its time and the state it left, so a slow or stuck service can be told from a fault.
+            int HelperChild(string op, string name)
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                int code = SelfTest.HelperChild(op, name);
+                sb.AppendLine($"    {op}: code {code} in {sw.ElapsedMilliseconds} ms, state now {State()?.ToString() ?? "?"}");
+                return code;
+            }
             if (before == 4)
             {
                 c.Code("restart", HelperChild("service.restart", testService), ElevatedHelper.Ok);

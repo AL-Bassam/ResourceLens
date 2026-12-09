@@ -286,6 +286,13 @@ internal static unsafe class ServiceOps
             {
                 // Everything the policy needs, from the handle that will be acted on.
                 if (!Status(svc, out uint type, out uint state, out uint accepted, out int pid)) return Win32(Marshal.GetLastWin32Error());
+                // A service still starting or stopping takes no control (ERROR_SERVICE_CANNOT_ACCEPT_CTRL): let it settle
+                // first, within the same time limit, then judge and act on the state it settled in.
+                if (!dryRun && state is 2 or 3 or 5 or 6)
+                {
+                    if (!WaitFor(svc, s => s is 1 or 4 or 7)) return ElevatedHelper.TimedOut;
+                    if (!Status(svc, out type, out state, out accepted, out pid)) return Win32(Marshal.GetLastWin32Error());
+                }
                 if (!StartType(svc, out int startType)) return Win32(Marshal.GetLastWin32Error());
                 int? prot = LaunchProtected(svc);
                 var host = Host(pid);
