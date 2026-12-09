@@ -275,6 +275,11 @@ internal static unsafe class ServiceOps
                 if (err == ERROR_SERVICE_DOES_NOT_EXIST) return ElevatedHelper.Gone;
                 // A service that cannot even be inspected is not one to act on blindly.
                 if (dryRun && err == ERROR_ACCESS_DENIED) { refusal = "protected"; return ElevatedHelper.Protected; }
+                // Some services (the firewall, for one) deny the start/stop right even to administrators. Report the
+                // policy's own refusal when it has one, so a refused service reads the same whichever check stops it
+                // first; otherwise the access error stands. Nothing is acted on either way.
+                if (err == ERROR_ACCESS_DENIED && Run(action, name, dryRun: true, out string? why) == ElevatedHelper.Protected)
+                { refusal = why; return ElevatedHelper.Protected; }
                 return Win32(err);
             }
             try
