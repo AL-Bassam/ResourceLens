@@ -1,7 +1,7 @@
 'use strict';
 /* Safety and privacy: pausing the recording, apps whose window titles are never recorded, the ACPI temperature source,
-   the backups taken before a history-file update, a logon task left from earlier settings, and the texts for what
-   the app refuses to do to a service.
+   the backups taken before a history-file update, the elevated logon task an earlier version left, and the texts for
+   what the app refuses to do to a service.
    Plugs into app.js through ON_INIT, HOST_EVENTS, settingsPart() and renderRec. */
 (() => {
   Object.assign(I18N.ar, {
@@ -24,10 +24,13 @@
     'acpi.noticeTitle': 'حرارة المعالج لم تعد تُقرأ',
     'acpi.noticeBody': 'في هذا الإصدار أصبحت قراءة منطقة ACPI الحرارية مغلقة افتراضياً على الأجهزة التي فيها بطارية، لأن قراءتها تُوقظ متحكم اللوحة مع كل عينة. على هذا الجهاز كانت هي المصدر الوحيد لحرارة المعالج، فلن تُسجَّل حرارته ما لم تُعد تفعيلها. يمكنك تغيير ذلك لاحقاً من الإعدادات ← المقاييس.',
     'acpi.turnOn': 'إعادة تفعيل القراءة', 'acpi.keepOff': 'إبقاؤها مغلقة', 'acpi.enabled': 'أُعيد تفعيل قراءة منطقة ACPI الحرارية',
-    'at.title': 'مهمة بدء بصلاحيات المسؤول ما زالت مسجّلة',
-    'at.hint': 'الإعدادات لم تعد تطلب التشغيل بصلاحيات المسؤول، لكن مهمة تسجيل الدخول التي أُنشئت لذلك ما زالت في «جدولة المهام». إزالتها تحتاج موافقة المسؤول.',
-    'at.remove': 'إزالة المهمة', 'at.removed': 'أُزيلت مهمة البدء بصلاحيات المسؤول',
-    'at.notOurs': 'مهمة البدء المسجّلة باسم ResourceLens لا تخص حسابك (أو تعذّر التحقق من صاحبها)، فلم يغيّرها ResourceLens.',
+    'at.noticeTitle': 'مهمة بدء قديمة بصلاحيات المسؤول',
+    'at.noticeBody': 'أزال هذا الإصدار خيار «البدء مع Windows كمسؤول». المهمة التي أنشأها إصدار سابق ما زالت مسجّلة: عند كل تسجيل دخول تشغّل ResourceLens بصلاحيات المسؤول دون أن يسألك Windows، من مجلد يستطيع أي برنامج يعمل بحسابك أن يغيّر ما فيه. ننصح بإزالتها (يطلب Windows موافقة المسؤول مرة واحدة). يبقى التشغيل التلقائي العادي، ويمكنك تشغيل ResourceLens كمسؤول يدوياً متى احتجت تسجيل الشبكة لكل عملية.',
+    'at.later': 'ليس الآن',
+    'at.title': 'مهمة البدء القديمة بصلاحيات المسؤول ما زالت مسجّلة',
+    'at.hint': 'أنشأها إصدار سابق لخيار «البدء مع Windows كمسؤول» الذي أُزيل. ما دامت موجودة يبدأ ResourceLens بصلاحيات المسؤول عند كل تسجيل دخول دون سؤال. إزالتها تحتاج موافقة المسؤول مرة واحدة.',
+    'at.remove': 'إزالة مهمة البدء القديمة', 'at.removed': 'أُزيلت مهمة البدء القديمة',
+    'at.notOurs': 'مهمة البدء المسجّلة باسم ResourceLens ليست المهمة التي أنشأها ResourceLens لحسابك (أو تعذّر التحقق منها)، فلم يغيّرها.',
     'bk.title': 'نسخ احتياطية من السجل',
     'bk.hint': 'تُؤخذ تلقائياً قبل أي تحديث لبنية ملف السجل، ويُحتفظ بأحدث {n} منها فقط. يمكنك حذفها لتوفير المساحة.',
     'bk.delete': 'حذف', 'bk.confirm': 'حذف هذه النسخة الاحتياطية نهائياً؟', 'bk.deleted': 'حُذفت النسخة الاحتياطية', 'bk.version': 'بنية الإصدار {v}',
@@ -69,10 +72,13 @@
     'acpi.noticeTitle': 'CPU temperature is no longer read',
     'acpi.noticeBody': 'In this version, reading the ACPI thermal zone is off by default on PCs with a battery, because every read wakes the embedded controller. On this PC it was the only source of the CPU temperature, so that temperature is no longer recorded unless you turn it back on. You can change this later in Settings → Metrics.',
     'acpi.turnOn': 'Turn it back on', 'acpi.keepOff': 'Keep it off', 'acpi.enabled': 'Reading the ACPI thermal zone is on again',
-    'at.title': 'An administrator start-up task is still registered',
-    'at.hint': 'The settings no longer ask to start with administrator rights, but the logon task created for it is still in Task Scheduler. Removing it needs administrator approval.',
-    'at.remove': 'Remove the task', 'at.removed': 'The administrator start-up task was removed',
-    'at.notOurs': 'The start-up task named ResourceLens does not belong to your account (or its owner could not be verified), so ResourceLens left it as it is.',
+    'at.noticeTitle': 'Old administrator start-up task',
+    'at.noticeBody': 'This version removes the “start with Windows as administrator” option. The task an earlier version created is still registered: at every sign-in it starts ResourceLens with administrator rights without Windows asking you, from a folder any program running under your account can change. We recommend removing it (Windows asks for administrator approval once). Normal automatic start stays on, and you can still run ResourceLens as administrator by hand when you need per-process network data.',
+    'at.later': 'Not now',
+    'at.title': 'The old administrator start-up task is still registered',
+    'at.hint': 'An earlier version created it for the “start with Windows as administrator” option, which has been removed. While it exists, ResourceLens starts with administrator rights at every sign-in without asking. Removing it needs administrator approval once.',
+    'at.remove': 'Remove the old elevated startup task', 'at.removed': 'The old start-up task was removed',
+    'at.notOurs': 'The start-up task named ResourceLens is not the one ResourceLens created for your account (or it could not be verified), so it was left as it is.',
     'bk.title': 'History backups',
     'bk.hint': 'Made automatically before any update to the structure of the history file; only the newest {n} are kept. You can delete them to free space.',
     'bk.delete': 'Delete', 'bk.confirm': 'Permanently delete this backup?', 'bk.deleted': 'Backup deleted', 'bk.version': 'schema version {v}',
@@ -280,35 +286,57 @@
     $('#pvApp', host)?.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
   });
 
-  /* ================= Settings: a logon task left from earlier settings ================= */
-  // The app never raises a UAC prompt by itself (start-up, pause, notices): a task that should have gone is offered here.
-  let staleTask = false, taskAskedAt = 0;
+  /* ================= The elevated logon task an earlier version left ================= */
+  // "Start with Windows as administrator" is gone. A task 1.4.x created for it is offered for removal: once in a
+  // notice, and in Settings for as long as it exists. Only the user's click asks for administrator rights.
+  let legacyTask = false, taskAskedAt = 0;
+  async function removeLegacyTask() {
+    let res;
+    try { res = await call('legacyTaskRemove'); } catch (e) { toast(e.message, 4000); return; }
+    legacyTask = !!res?.exists;
+    if (res?.ok) toast(t('at.removed'), 3500);
+    else if (res?.error === 'uac-cancelled') toast(t('set.uacCancelled'), 4000);
+    else if (res?.error === 'other-user') toast(t('pa.err.other-user'), 6000);
+    else if (res?.error === 'not-ours') toast(t('at.notOurs'), 6000);
+    else toast(t('set.taskFailed'), 4000);
+    if (state.page === 'settings') renderSettings();
+  }
+  function legacyTaskNotice() {
+    if (noticeOpen) return;
+    noticeOpen = true;
+    $('#mdTitle').textContent = t('at.noticeTitle');
+    $('#mdBody').textContent = t('at.noticeBody');
+    $('#mdBtns').innerHTML = `<button class="btn" data-r="0">${esc(t('at.later'))}</button><button class="btn primary" data-r="1">${esc(t('at.remove'))}</button>`;
+    const m = $('#modal');
+    m.classList.remove('hidden');
+    const done = (remove) => {
+      m.classList.add('hidden');
+      noticeOpen = false;
+      if (remove) removeLegacyTask();
+      else call('legacyTaskDismiss').catch(() => {});
+    };
+    $$('#mdBtns button').forEach((b) => b.addEventListener('click', () => done(b.dataset.r === '1')));
+    m.onclick = (e) => { if (e.target === m) done(false); };
+  }
+  HOST_EVENTS.legacyTaskNotice = legacyTaskNotice;
+  ON_INIT.push((init) => { if (init.legacyTaskNotice) legacyTaskNotice(); });
+
   settingsPart('startup', () => {
     if (Date.now() - taskAskedAt > 10000) {
       taskAskedAt = Date.now();
-      call('autostartTask').then((r) => {
-        const v = !!r?.stale;
-        if (v !== staleTask) { staleTask = v; if (state.page === 'settings') renderSettings(); }
+      call('legacyTask').then((r) => {
+        const v = !!r?.exists;
+        if (v !== legacyTask) { legacyTask = v; if (state.page === 'settings') renderSettings(); }
       }).catch(() => {});
     }
-    if (!staleTask) return '';
+    if (!legacyTask) return '';
     return `
     <div class="set-row">
       <div class="lbl"><b>${t('at.title')}</b><span>${t('at.hint')}</span></div>
       <button class="mini-btn" id="atRemove">${t('at.remove')}</button>
     </div>`;
   }, (host) => {
-    $('#atRemove', host)?.addEventListener('click', async () => {
-      let res;
-      try { res = await call('autostartRemoveTask'); } catch (e) { toast(e.message, 4000); return; }
-      staleTask = !!res?.stale;
-      if (res?.ok) toast(t('at.removed'), 3500);
-      else if (res?.error === 'uac-cancelled') toast(t('set.uacCancelled'), 4000);
-      else if (res?.error === 'other-user') toast(t('pa.err.other-user'), 6000);
-      else if (res?.error === 'not-ours') toast(t('at.notOurs'), 6000);
-      else toast(t('set.taskFailed'), 4000);
-      renderSettings();
-    });
+    $('#atRemove', host)?.addEventListener('click', removeLegacyTask);
   });
 
   /* ================= Settings: backups of the history file ================= */

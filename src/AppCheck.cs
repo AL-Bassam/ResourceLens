@@ -90,9 +90,11 @@ internal static class AppCheck
                 Expect("services carry what may be done", Call("services", "{}"), "\"canStop\":");
                 // ---- phase 1: pause, privacy list, backups, and what the bridge refuses. None of these calls can
                 //      act on a service or reach a UAC prompt: they end in the text checks or at a missing service.
-                foreach (var m in new[] { "pauseState", "knownApps", "backupInfo", "autostartTask" }) Call(m, "{}");
-                // a test run on its own data folder never touches the installed copy's logon task
-                Expect("logon task left alone", Call("autostartRemoveTask", "{}"), "\"error\":\"not-managed\"");
+                foreach (var m in new[] { "pauseState", "knownApps", "backupInfo" }) Call(m, "{}");
+                // a test run on its own data folder never looks at, or touches, the installed copy's logon task
+                Expect("old logon task not looked at", Call("legacyTask", "{}"), "\"exists\":false");
+                Expect("old logon task left alone", Call("legacyTaskRemove", "{}"), "\"error\":\"not-managed\"");
+                Expect("old logon task notice answer", Call("legacyTaskDismiss", "{}"), "\"ok\":true");
                 Expect("priority 'realtime' refused", Call("priority", $"{{\"pid\":{Environment.ProcessId},\"level\":\"realtime\"}}"), "\"error\":\"invalid\"");
                 Expect("service action refused", Call("serviceControl", "{\"name\":\"Spooler\",\"action\":\"delete\"}"), "\"error\":\"invalid\"");
                 Expect("service name refused", Call("serviceControl", "{\"name\":\"a/b\",\"action\":\"stop\"}"), "\"error\":\"invalid\"");

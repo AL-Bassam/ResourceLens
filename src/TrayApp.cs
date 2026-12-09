@@ -91,10 +91,14 @@ internal sealed class TrayApp : ApplicationContext
                    : $"The history file was damaged: {repair.Rows:N0} rows were recovered and the damaged copy was kept as {Path.GetFileName(repair.Backup)}.");
         else NoticeUpgrade();
 
-        // Register on first run, keep the Run entry pointing at this exe (it may have been moved), and recover a
-        // missing elevated logon task without prompting.
-        if (_settings.Autostart && ManagesAutostart)
-            Task.Run(() => Autostart.Repair(_settings));
+        // Register on first run and keep the Run entry pointing at this exe (it may have been moved). Then look, read-only,
+        // for the elevated logon task an earlier version may have left: never removed without the user's click.
+        if (ManagesAutostart)
+            Task.Run(() =>
+            {
+                Autostart.Repair(_settings);
+                CheckLegacyTask();
+            });
 #if DEBUG
         if (devMode) { _dev = new DevServer(this); _collector.WantDetail = true; }
 #endif
@@ -376,6 +380,58 @@ internal sealed class TrayApp : ApplicationContext
         });
     }
 
+    // ---------------- the elevated logon task 1.4.x may have left ----------------
+
+    /// <summary>What the last read-only look found (None until it has run).</summary>
+    internal Autostart.Legacy LegacyTask { get; private set; } = Autostart.Legacy.None;
+
+    /// <summary>
+    /// Looks for the task (read-only). Found for the first time: one tray notice, and the dialog when the window is
+    /// open (now or later). Gone: the notice is settled. Never removes anything.
+    /// </summary>
+    void CheckLegacyTask()
+    {
+        Autostart.Legacy found;
+        try { found = Autostart.FindLegacyTask(); }
+        catch (Exception ex) { Log.Write("autostart: old logon task", ex); return; }
+        LegacyTask = found;
+        if (found == Autostart.Legacy.NotOurs)
+            Log.Write("autostart: a logon task named ResourceLens exists but is not this account's 1.4.x task (or cannot be read); left alone");
+        _ui.BeginInvoke(() =>
+        {
+            int state = _settings.LegacyTaskNotice;
+            if (found != Autostart.Legacy.Ours) { if (state == 1) SettleLegacyTaskNotice(2); return; }
+            if (state != 0) { if (state == 1) _form?.PushLegacyTaskNotice(); return; }
+            SettleLegacyTaskNotice(1);
+            Log.Write("autostart: the elevated logon task of an earlier version is still registered; notice shown");
+            ShowNotice(Ar ? "مهمة بدء قديمة بصلاحيات المسؤول" : "Old administrator start-up task",
+                Ar ? "ما زالت مهمة أنشأها إصدار سابق تشغّل ResourceLens بصلاحيات المسؤول عند كل تسجيل دخول. افتح ResourceLens لإزالتها."
+                   : "A task created by an earlier version still starts ResourceLens with administrator rights at every sign-in. Open ResourceLens to remove it.");
+            _form?.PushLegacyTaskNotice();
+        });
+    }
+
+    void SettleLegacyTaskNotice(int state)
+    {
+        if (_ui.InvokeRequired) { _ui.Invoke(() => SettleLegacyTaskNotice(state)); return; }
+        if (_settings.LegacyTaskNotice == state) return;
+        var next = _settings.Clone();
+        next.LegacyTaskNotice = state;
+        ApplySettings(next);
+    }
+
+    /// <summary>The notice or Settings: "remove the old elevated startup task" (the user's click: one UAC prompt).</summary>
+    public string? RemoveLegacyTask()
+    {
+        string? error = Autostart.RemoveLegacyTask();
+        LegacyTask = Autostart.FindLegacyTask();
+        SettleLegacyTaskNotice(2);
+        return error;
+    }
+
+    /// <summary>The notice's "not now": it is not shown again; Settings keeps offering the removal.</summary>
+    public void DismissLegacyTaskNotice() => SettleLegacyTaskNotice(2);
+
     /// <summary>The dashboard's answer to the notice: turn the ACPI reading back on, or leave it off. Either way it is settled.</summary>
     public void AnswerAcpiNotice(bool enable)
     {
@@ -457,18 +513,15 @@ internal sealed class TrayApp : ApplicationContext
         _form.BringToFront();
     }
 
-    /// <param name="fromUser">The Settings page's save: the user may have changed the start-up options themselves, so
-    /// a UAC prompt for the logon task may follow. Saves the app makes by itself (pause, overlay, the ACPI notice) never
-    /// prompt.</param>
-    public string? ApplySettings(AppSettings next, bool fromUser = false)
+    /// <summary>Saves and applies settings. Autostart is the Run entry only: nothing here asks for administrator rights.</summary>
+    public string? ApplySettings(AppSettings next)
     {
         var prev = _settings;
         next.Save();
         _settings = next;
         string? autostartError = null;
-        bool changed = prev.Autostart != next.Autostart || prev.AutostartElevated != next.AutostartElevated;
-        if (ManagesAutostart && (changed || (next.Autostart && !next.AutostartElevated && !Autostart.RunKeyEnabled())))
-            autostartError = Autostart.Apply(next, mayPrompt: fromUser && changed);
+        if (ManagesAutostart && (prev.Autostart != next.Autostart || (next.Autostart && !Autostart.RunKeyEnabled())))
+            autostartError = Autostart.Apply(next);
         // windows / menus must be touched on the UI thread (the dev server calls in from a worker thread)
         if (_ui.InvokeRequired) _ui.Invoke(UpdateOverlay); else UpdateOverlay();
         if (_form is null) Native.SetEfficiencyMode(next.EfficiencyMode);

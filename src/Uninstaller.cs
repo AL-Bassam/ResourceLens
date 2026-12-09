@@ -39,7 +39,7 @@ internal static class Uninstaller
         }
 
         Program.RequestExit();
-        Autostart.Apply(new AppSettings { Autostart = false }, mayPrompt: true); // Run entry + this account's elevated logon task
+        Autostart.Uninstall(); // the Run entry, and the elevated logon task 1.4.x may have left (one UAC prompt)
         foreach (var lnk in new[]
                  {
                      Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "ResourceLens.lnk"),

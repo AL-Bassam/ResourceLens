@@ -16,7 +16,7 @@ namespace ResourceLens;
 ///     those, so it can influence the runtime of a process the user elevates — a residual risk of this exe being a
 ///     .NET app; see ARCHITECTURE.md 9.3.);
 ///   * every argument is checked here, first as text and then against the state of the system (the service control
-///     manager, the process a service runs in, Windows Security Center, the logon task's definition);
+///     manager, the process a service runs in, Windows Security Center, the legacy logon task's definition);
 ///   * it performs the one action and returns; it opens no pipe, port, window or message loop, never touches the
 ///     history or the settings, and writes no file in a folder the user owns;
 ///   * the result is the process exit code and nothing else (see the constants), so there is no channel another
@@ -66,10 +66,10 @@ internal static class ElevatedHelper
         ["service.start"] = new(1, a => ServicePolicy.NameLooksValid(a[0]), (a, dry) => ServiceOps.Run(ServiceAction.Start, a[0], dry, out _)),
         ["service.stop"] = new(1, a => ServicePolicy.NameLooksValid(a[0]), (a, dry) => ServiceOps.Run(ServiceAction.Stop, a[0], dry, out _)),
         ["service.restart"] = new(1, a => ServicePolicy.NameLooksValid(a[0]), (a, dry) => ServiceOps.Run(ServiceAction.Restart, a[0], dry, out _)),
-        // The elevated logon task (Settings > start with Windows as administrator). Registering it for an account
-        // other than the desktop's user would run that user's exe with the other account's rights: refused.
-        ["autostart.register"] = new(0, _ => true, (_, dry) => dry ? Ok : Autostart.RegisterTask() ? Ok : Failed, SameUserOnly: true),
-        ["autostart.unregister"] = new(0, _ => true, (_, dry) => Autostart.UnregisterTask(dry)),
+        // Removes the elevated logon task ResourceLens 1.4.x created ("start with Windows as administrator", an option
+        // that no longer exists). Only that task of the desktop's user, verified first (Autostart.IsLegacyTask); there
+        // is no operation that creates a task.
+        ["autostart.unregister"] = new(0, _ => true, (_, dry) => Autostart.UnregisterLegacyTask(dry), SameUserOnly: true),
     };
 
     public static bool IsKnown(string op) => Ops.ContainsKey(op);

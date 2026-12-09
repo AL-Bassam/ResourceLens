@@ -194,7 +194,8 @@ internal static partial class SelfTest
         c.Code("child: quote in a service name", HelperChild("service.stop", "a\"b"), ElevatedHelper.BadArgument);
         c.Code("child: path as a service name", HelperChild("service.start", @"..\..\x"), ElevatedHelper.BadArgument);
         c.Code("child: wildcard as a service name", HelperChild("service.stop", "*"), ElevatedHelper.BadArgument);
-        c.Code("child: argument for an operation that takes none", HelperChild("autostart.register", "x"), ElevatedHelper.BadArgument);
+        c.Code("child: argument for an operation that takes none", HelperChild("autostart.unregister", "x"), ElevatedHelper.BadArgument);
+        c.Code("child: the logon task cannot be created any more", HelperChild("autostart.register"), ElevatedHelper.UnknownOp);
         c.Code("child: nothing is looked at without elevation", HelperChild("service.stop", NoSuchService), admin ? ElevatedHelper.Gone : ElevatedHelper.NotElevated);
         // Started the way ElevatedClient starts it (ShellExecuteEx with ArgumentList), only without the "runas" verb:
         // the request must arrive whole, including an argument with a space.
@@ -210,7 +211,7 @@ internal static partial class SelfTest
         c.Code("control character", Dry("service.stop", "a\nb"), ElevatedHelper.BadArgument);
         c.Code("empty request", Dry(), ElevatedHelper.UnknownOp);
         c.That("known operations", ElevatedHelper.IsKnown("service.start") && ElevatedHelper.IsKnown("service.stop") && ElevatedHelper.IsKnown("service.restart")
-            && ElevatedHelper.IsKnown("autostart.register") && ElevatedHelper.IsKnown("autostart.unregister") && !ElevatedHelper.IsKnown("service.delete"));
+            && ElevatedHelper.IsKnown("autostart.unregister") && !ElevatedHelper.IsKnown("autostart.register") && !ElevatedHelper.IsKnown("service.delete"));
 
         // An elevated start: what it refuses on its command line (decided before anything else in Main).
         foreach (var (args, refused) in new (string[], string?)[]
@@ -255,11 +256,29 @@ internal static partial class SelfTest
                 try { Directory.Delete(wdir, true); } catch { Thread.Sleep(300); }
         }
 
-        // Whose logon task it is: read from the task's definition, and anything unclear is not ours.
+        // The elevated logon task 1.4.x left: whose it is and what it runs, read from its definition; anything unclear
+        // is not ours.
         string me = System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value;
         static string TaskXml(params string[] ids) => "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task><Principals>"
             + string.Concat(ids.Select((id, i) => $"<Principal id=\"P{i}\"><UserId>{id}</UserId><RunLevel>HighestAvailable</RunLevel></Principal>"))
             + "</Principals></Task>";
+        static string Legacy(string user, string actions) => "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task><Principals><Principal id=\"Author\"><UserId>"
+            + user + "</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals><Actions Context=\"Author\">" + actions + "</Actions></Task>";
+        string exec = @"<Exec><Command>C:\Users\u\AppData\Local\Programs\ResourceLens\ResourceLens.exe</Command><Arguments>--background</Arguments></Exec>";
+        c.That("old task: this account, running ResourceLens.exe", Autostart.IsLegacyTask(Legacy(me, exec)));
+        c.That("old task: a quoted command", Autostart.IsLegacyTask(Legacy(me, "<Exec><Command>\"C:\\x y\\resourcelens.EXE\"</Command></Exec>")));
+        c.That("old task: another program is not ours", !Autostart.IsLegacyTask(Legacy(me, @"<Exec><Command>C:\Tools\other.exe</Command></Exec>")));
+        c.That("old task: a look-alike name is not ours", !Autostart.IsLegacyTask(Legacy(me, @"<Exec><Command>C:\x\ResourceLens.exe.bat</Command></Exec>"))
+            && !Autostart.IsLegacyTask(Legacy(me, @"<Exec><Command>C:\x\NotResourceLens.exe</Command></Exec>")));
+        c.That("old task: two actions are not ours", !Autostart.IsLegacyTask(Legacy(me, exec + exec)));
+        c.That("old task: a COM action is not ours", !Autostart.IsLegacyTask(Legacy(me, exec + "<ComHandler><ClassId>{00000000-0000-0000-0000-000000000000}</ClassId></ComHandler>")));
+        c.That("old task: another account's is not ours", !Autostart.IsLegacyTask(Legacy("S-1-5-18", exec)));
+        c.That("old task: no action is not ours", !Autostart.IsLegacyTask(Legacy(me, "")));
+
+        // This PC's task, read-only, and the removal only as far as its dry run (validation, nothing deleted).
+        var found = Autostart.FindLegacyTask();
+        c.Code("old task: the removal's dry run", Dry("autostart.unregister"), !ElevatedHelper.IsDesktopUser() ? ElevatedHelper.OtherUser : found == Autostart.Legacy.NotOurs ? ElevatedHelper.Protected : ElevatedHelper.Ok);
+        sb.AppendLine($"  old elevated logon task on this PC: {found switch { Autostart.Legacy.Ours => "present, this account's 1.4.x task (left as it is)", Autostart.Legacy.NotOurs => "a task of that name that is not this account's 1.4.x task (left as it is)", _ => "none" }}");
         c.That("logon task: this account's SID is ours", Autostart.PrincipalIsCurrentUser(TaskXml(me)));
         c.That("logon task: this account's name is ours", Autostart.PrincipalIsCurrentUser(TaskXml($"{Environment.UserDomainName}\\{Environment.UserName}")));
         c.That("logon task: SYSTEM is not ours", !Autostart.PrincipalIsCurrentUser(TaskXml("S-1-5-18")));
@@ -389,19 +408,12 @@ internal static partial class SelfTest
         }
         sb.AppendLine($"  services, as the elevated helper sees them: {total}; start allowed for {startOk}, stop allowed for {stopOk}, {unverified} refused because the host process could not be identified");
 
-        // The elevated logon task, through the helper. A task that is already there is the user's: it is not touched.
-        if (Autostart.TaskRegistered())
-            sb.AppendLine("  logon task: already registered on this PC; left as it is (register / unregister not exercised)");
-        else
-        {
-            int reg = HelperChild("autostart.register");
-            bool exists = Autostart.TaskExists();
-            int del = HelperChild("autostart.unregister");
-            bool gone = !Autostart.TaskExists();
-            sb.AppendLine($"  logon task: register -> {reg}, exists={exists}; unregister -> {del}, removed={gone}");
-            c.That("logon task registered through the helper", reg == ElevatedHelper.Ok && exists);
-            c.That("logon task removed through the helper", del == ElevatedHelper.Ok && gone);
-        }
+        // The old elevated logon task: nothing creates one any more; its removal is checked as far as the dry run, so a
+        // task the user still has is never removed by a test.
+        var legacy = Autostart.FindLegacyTask();
+        c.Code("child: the logon task cannot be created", HelperChild("autostart.register"), ElevatedHelper.UnknownOp);
+        c.Code("dry run: remove the old logon task", Dry("autostart.unregister"), legacy == Autostart.Legacy.NotOurs ? ElevatedHelper.Protected : ElevatedHelper.Ok);
+        sb.AppendLine($"  old elevated logon task: {legacy} (left as it is)");
 
         // A real start / stop, only when a service was named. It is left in the state it was found in.
         if (testService is null)

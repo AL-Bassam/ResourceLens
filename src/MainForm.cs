@@ -220,6 +220,12 @@ internal sealed class MainForm : Form
         if (_ready) Post(new { @event = "pause", data = p });
     }
 
+    /// <summary>The one-time notice about the elevated logon task an earlier version left is due while the window is open.</summary>
+    public void PushLegacyTaskNotice()
+    {
+        if (_ready) Post(new { @event = "legacyTaskNotice" });
+    }
+
     /// <summary>The one-time notice about the ACPI thermal zone is due while the window is open.</summary>
     public void PushAcpiNotice()
     {

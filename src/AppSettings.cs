@@ -61,8 +61,17 @@ public sealed class AppSettings
 
     public int RetentionDays { get; set; } = 30;
 
+    /// <summary>
+    /// Start with Windows (the per-user Run entry). The 1.4.x option "start with Windows as administrator"
+    /// (autostartElevated) is gone: a stored value is no longer read, and is dropped at the next save.
+    /// </summary>
     public bool Autostart { get; set; } = true;
-    public bool AutostartElevated { get; set; } = false;
+
+    /// <summary>
+    /// The one-time notice about the elevated logon task an earlier version left: 0 = not seen yet, 1 = to be shown,
+    /// 2 = answered (or the task is gone). Set by the app, never by the settings page.
+    /// </summary>
+    public int LegacyTaskNotice { get; set; }
 
     public bool AlertsEnabled { get; set; } = true;
     public int AlertMemoryPercent { get; set; } = 90;
@@ -133,6 +142,7 @@ public sealed class AppSettings
         if (Language is not ("ar" or "en")) Language = DefaultLanguage;
         if (Theme is not ("dark" or "light" or "system")) Theme = "dark";
         AcpiNotice = Math.Clamp(AcpiNotice, 0, 2);
+        LegacyTaskNotice = Math.Clamp(LegacyTaskNotice, 0, 2);
         TitleExcludedApps = (TitleExcludedApps ?? new()).Select(ExeName).Where(n => n is not null).Select(n => n!)
             .Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxTitleExcludedApps).ToList();
         // A timed pause is never longer than the longest one offered: a damaged value or a clock set back cannot
