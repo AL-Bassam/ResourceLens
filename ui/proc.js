@@ -239,7 +239,7 @@
       tr.className = `pm-group ${open ? 'open' : ''}`;
       tr.dataset.user = user;
       const label = user ? `${esc(user)}${g.mine ? ` <span class="muted">(${esc(t('pm.grp.mine'))})</span>` : ''}` : esc(t('pm.grp.unknown'));
-      tr.innerHTML = `<td colspan="${cols}"><span class="pm-gn"><span class="caret">›</span>${label}<span class="pm-gm num">${esc(t('pm.grp.n', { n: g.trs.length }))} · ${fmtPct(g.cpu)} · ${fmtBytes(g.mem)}</span></span></td>`;
+      tr.innerHTML = `<td colspan="${cols}"><span class="pm-gn"><span class="caret">›</span><bdi>${label}</bdi><span class="pm-gm"><bdi>${esc(t('pm.grp.n', { n: g.trs.length }))}</bdi> · <bdi class="num">${esc(fmtPct(g.cpu))}</bdi> · <bdi class="num">${esc(fmtBytes(g.mem))}</bdi></span></span></td>`;
       body.appendChild(tr);
       for (const r of g.trs) { r.classList.toggle('hidden', !open); body.appendChild(r); }
     }
@@ -331,11 +331,12 @@
     html.push(`<button class="btn pm-cross" id="pmPick" title="${esc(t('pm.pickTip'))}">${ICON.cross}${esc(t('pm.pick'))}</button>`);
     html.push(`<button class="btn" data-pm-act="locked" title="${esc(t('pm.lockedTip'))}">${ICON.lock}${esc(t('pm.locked'))}</button>`);
     html.push(`<button class="btn" data-pm-act="explorer" ${st.busy ? 'disabled' : ''}>${ICON.restart}${esc(t('pm.restartExp'))}</button>`);
+    // app.js shows its own "End task" again on every repaint; with several rows selected the bar's buttons replace it
+    if (procView && sel > 1) $('#btnEndTask').classList.add('hidden');
     const next = html.join('');
     if (sig.bar === next) return;
     sig.bar = next;
     bar.innerHTML = next;
-    if (procView && sel) $('#btnEndTask').classList.toggle('hidden', sel > 1 || !shown('live', 'endTask'));
   }
   function pickText() {
     const h = st.pick.hover;

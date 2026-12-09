@@ -37,7 +37,7 @@ internal static class AppCheck
     static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     /// <summary>A picture of the page. One that never arrives (the window is not drawing) is reported, not waited on forever.</summary>
-    static async Task Picture(CoreWebView2 core, string file, StringBuilder sb)
+    internal static async Task Picture(CoreWebView2 core, string file, StringBuilder sb)
     {
         var ms = new MemoryStream(); // not disposed on a timeout: the capture may still write to it later
         try
@@ -195,7 +195,7 @@ internal static class AppCheck
                     }
                 }
             }
-            await AppCheckProcUi.Run(core, sb);
+            await AppCheckProcUi.Run(core, sb, dir);
             // gaming overlay: show it, photograph its corner of the screen, hide it again
             if (!app.Settings.OverlayEnabled) app.ToggleOverlay();
             await Task.Delay(3000);

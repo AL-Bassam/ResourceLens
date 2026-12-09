@@ -7,8 +7,9 @@ namespace ResourceLens;
 /// <summary>The page side of Phase 2 in `--check`: the tree view, the selection bar, grouping by user, and the bridge method that needs the UI thread.</summary>
 internal static class AppCheckProcUi
 {
-    public static async Task Run(CoreWebView2 core, StringBuilder sb)
+    public static async Task Run(CoreWebView2 core, StringBuilder sb, string dir)
     {
+        System.Diagnostics.Process? sleeper = null;
         async Task<string> Js(string code)
         {
             try { return JsonSerializer.Deserialize<JsonElement>(await core.ExecuteScriptAsync(code)).ToString(); }
@@ -40,6 +41,7 @@ internal static class AppCheckProcUi
             await Step("the bulk bar offers end, priority, suspend and resume",
                 "JSON.stringify([...document.querySelectorAll('#pmBar [data-pm-act]')].map(b => b.dataset.pmAct))",
                 r => new[] { "end", "prio", "suspend", "resume", "locked", "explorer" }.All(a => r.Contains($"\"{a}\"")));
+            if (AppCheck.Shots) await AppCheck.Picture(core, Path.Combine(dir, "check-live-tree.png"), sb);
             await core.ExecuteScriptAsync("document.querySelector('#liveView [data-v=details]').click()");
             await Task.Delay(1200);
             await Step("details view keeps the selection and has a check column",
@@ -50,6 +52,17 @@ internal static class AppCheckProcUi
             await Step("group by user shows at least one group header",
                 "JSON.stringify({groups: document.querySelectorAll('#liveTable tr.pm-group').length})",
                 r => JsonDocument.Parse(r).RootElement.GetProperty("groups").GetInt32() >= 1);
+            if (AppCheck.Shots)
+            {
+                // a program this check suspends itself, so the banner and the suspended row can be photographed
+                sleeper = ProcTestChild.Sleeper();
+                var (spid, sstart) = ProcTestChild.Id(sleeper);
+                await Task.Delay(1500);
+                ProcSuspend.Suspend(spid, sstart);
+                await Task.Delay(8000); // two live pushes: the page asks for the suspended list with each one
+                await AppCheck.Picture(core, Path.Combine(dir, "check-live-details-grouped.png"), sb);
+                ProcSuspend.ResumeAll();
+            }
             await core.ExecuteScriptAsync("document.querySelector('#pmBar [data-pm-act=group]').click()");
             await core.ExecuteScriptAsync("document.querySelector('#pmBar [data-pm-act=clear]')?.click()");
             // the method that needs the UI thread: a bad phase is refused, nothing starts unless the button is down, and it can be cancelled
@@ -62,5 +75,6 @@ internal static class AppCheckProcUi
             await Task.Delay(600);
         }
         catch (Exception ex) { sb.AppendLine("check ui process management: FAIL " + ex.Message); }
+        finally { ProcTestChild.Kill(sleeper); }
     }
 }

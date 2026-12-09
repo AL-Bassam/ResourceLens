@@ -105,7 +105,7 @@ internal static partial class SelfTest
             c.That("critical names are shared with End task", ProcessControl.IsCriticalName("csrss") && ProcessControl.IsCriticalName("LSASS") && !ProcessControl.IsCriticalName("notepad"));
 
             // ---- the policy on real processes
-            using var sleeper = ProcTestChild.Sleeper(); children.Add(sleeper);
+            var sleeper = ProcTestChild.Sleeper(); children.Add(sleeper);
             var (spid, sstart) = ProcTestChild.Id(sleeper);
             c.That("a started program has a start time", sstart > 0);
             c.That("an own child is accepted", ProcPolicy.Open(spid, sstart, ProcNative.PROCESS_TERMINATE, ProcAct.End, out var ok1) is null && ok1 is { Pid: var p1 } && p1 == spid);
@@ -159,7 +159,7 @@ internal static partial class SelfTest
             c.That("suspending ResourceLens is refused", ProcSuspend.Suspend((uint)Environment.ProcessId, ProcNative.SelfCreatedMs) == "self");
 
             // a program that exits while suspended is forgotten
-            using var gone = ProcTestChild.Sleeper(); children.Add(gone);
+            var gone = ProcTestChild.Sleeper(); children.Add(gone);
             var (gpid, gstart) = ProcTestChild.Id(gone);
             c.That("suspend a second program", ProcSuspend.Suspend(gpid, gstart) is null);
             gone.Kill(); gone.WaitForExit(5000);
@@ -167,7 +167,7 @@ internal static partial class SelfTest
             c.That("resume of an exited program is refused", ProcSuspend.Resume(gpid, gstart) == "not-suspended");
 
             // ResourceLens is killed while something is suspended: the next start resumes it
-            using var orphan = ProcTestChild.Sleeper(); children.Add(orphan);
+            var orphan = ProcTestChild.Sleeper(); children.Add(orphan);
             var (opid, ostart) = ProcTestChild.Id(orphan);
             c.That("suspend a third program", ProcSuspend.Suspend(opid, ostart) is null);
             ProcSuspend.ForgetForTest(); // the handles go away as in a killed process; the threads stay suspended
@@ -184,8 +184,8 @@ internal static partial class SelfTest
             ProcTestChild.Kill(orphan);
 
             // everything is resumed when the app ends normally
-            using var a = ProcTestChild.Sleeper(); children.Add(a);
-            using var b = ProcTestChild.Sleeper(); children.Add(b);
+            var a = ProcTestChild.Sleeper(); children.Add(a);
+            var b = ProcTestChild.Sleeper(); children.Add(b);
             var ia = ProcTestChild.Id(a); var ib = ProcTestChild.Id(b);
             ProcSuspend.Suspend(ia.Pid, ia.Started); ProcSuspend.Suspend(ib.Pid, ib.Started);
             c.That("two are suspended", ProcSuspend.List().Count == 2);
