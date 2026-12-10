@@ -216,7 +216,8 @@
     const pctLike = m === 'cpu' || m === 'mem' || m === 'gpu';
     const vmax = pctLike ? 100 : m === 'temp' ? Math.max(60, ...vals) : Math.max(1, ...vals);
     const vmin = m === 'temp' ? Math.min(30, ...vals) : 0;
-    const colors = [alpha(cssVar('--c-mem'), 0.15), cssVar('--c-mem'), cssVar('--warn'), cssVar('--bad')];
+    // intensity of the metric's own colour (a strength, not a verdict: the thresholds colour the numbers in the tooltip)
+    const colors = [alpha(metricColor(m), 0.12), metricColor(m)];
     const tip = (d) => {
       if (!d) return '';
       const ev = d.events ? Object.entries(d.events).map(([k, n]) => `<div>${esc(t(`hs.cal.ev.${k}`))}: <b class="num">${n}</b></div>`).join('') : '';
@@ -245,8 +246,9 @@
       },
       series: [
         { type: 'heatmap', coordinateSystem: 'calendar', data: r.days.filter((d) => d[key] != null).map((d) => [d.day, d[key]]) },
-        { type: 'scatter', coordinateSystem: 'calendar', symbol: 'pin', symbolSize: 14, z: 5,
-          itemStyle: { color: cssVar('--accent') },
+        // a dot on days with events: red when an alert fired, the accent colour for network / rule events only
+        { type: 'scatter', coordinateSystem: 'calendar', symbol: 'circle', symbolSize: 7, symbolOffset: [0, 8], z: 5,
+          itemStyle: { color: (p) => (byDay.get(p.value[0])?.events?.alerts ? cssVar('--bad') : cssVar('--accent')) },
           data: r.days.filter((d) => d.events).map((d) => [d.day, Object.values(d.events).reduce((a, b) => a + b, 0)]) },
       ],
     }, true);
