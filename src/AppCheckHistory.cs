@@ -13,11 +13,24 @@ internal static class AppCheckHistory
 {
     static JsonElement Parse(string s) => JsonDocument.Parse(s).RootElement;
 
-    public static void Run(TrayApp app, Func<string, string, string> call, Action<string, string, string> expect, StringBuilder sb)
+    public static void Run(TrayApp app, Func<string, string, string> call, Action<string, string, string> expect, StringBuilder sb, string dir)
     {
         var made = new List<long>();
         try
         {
+            // ---- battery: the stored sample carries it, the system CSV has its columns (header only is read)
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            string csv = Path.Combine(dir, "check-system.csv");
+            app.Queries.ExportCsv(now - 3_600_000, now, csv, false);
+            string header = File.ReadLines(csv).FirstOrDefault() ?? "";
+            sb.AppendLine(header.Contains("battery_pct,battery_state,battery_rate_mw") ? "check system CSV has the battery columns: ok" : "check system CSV: FAIL " + header);
+            string sysJson = call("system", $"{{\"from\":{now - 600_000},\"to\":{now}}}");
+            bool hasBatt = Native.HasBattery();
+            bool battValues = Parse(sysJson).GetProperty("batt").EnumerateArray().Any(v => v.ValueKind == JsonValueKind.Number);
+            sb.AppendLine(battValues == hasBatt && app.Store.HasBatteryColumns
+                ? $"check battery recorded: ok (battery {(hasBatt ? "present, values stored" : "absent, nothing stored")})"
+                : $"check battery recorded: FAIL has={hasBatt} values={battValues} columns={app.Store.HasBatteryColumns}");
+
             // ---- thresholds: one table, red at the alert settings
             var s = app.Settings;
             string th = call("history.thresholds", "{}");
@@ -160,6 +173,11 @@ internal static class AppCheckHistory
         {
             await core.ExecuteScriptAsync("showPage('overview')");
             await Task.Delay(2500);
+            string batt = await Js("JSON.stringify({has: !!state.init.hasBattery, strip: document.querySelector('#hsStripBatt')?.textContent || '', chart: !!document.querySelector('#ch-batt-card:not(.hidden) [_echarts_instance_]')})");
+            var bj = Parse(batt);
+            if (bj.GetProperty("has").GetBoolean())
+                Report("battery in the overview's strip and chart", bj.GetProperty("strip").GetString()!.Contains('%') && bj.GetProperty("chart").GetBoolean(), batt);
+            else sb.AppendLine("check ui battery: no battery on this PC, nothing shown: " + (batt.Contains("\"strip\":\"\"") ? "ok" : "FAIL " + batt));
             string btn = await Js("(() => { const b = document.querySelector('#spanSeg .hs-span-live'); if (!b) return 'none'; b.click(); return state.page; })()");
             await Task.Delay(3500);
             string live = await Js("JSON.stringify({page: state.page, badge: !!document.querySelector('#page-history .hs-badge'), charts: ['hs-l-cpu','hs-l-mem','hs-l-disk','hs-l-net','hs-l-temp'].filter(id => document.getElementById(id)?.hasAttribute('_echarts_instance_')).length, meta: document.querySelector('#hsLiveMeta')?.textContent || ''})");

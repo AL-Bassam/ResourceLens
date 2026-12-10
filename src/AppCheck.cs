@@ -150,7 +150,7 @@ internal static class AppCheck
                 // ---- phase 2: process management (read paths, refusals, and programs this check starts itself)
                 AppCheckProc.Run(Call, Expect, sb);
                 // ---- phase 3: history and analysis (1-second buffer, calendar, long-term watch, thresholds)
-                AppCheckHistory.Run(app, Call, Expect, sb);
+                AppCheckHistory.Run(app, Call, Expect, sb, dir);
                 // estimate first, so the report shows it next to the real sizes below
                 try { sb.AppendLine($"export estimate: {JsonSerializer.Serialize(new Exporter(app.Store, app.Queries, app.Settings).Estimate(from, now, false))}"); }
                 catch (Exception ex) { sb.AppendLine($"export estimate: FAIL {ex.Message}"); }

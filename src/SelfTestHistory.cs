@@ -152,7 +152,11 @@ internal static partial class SelfTest
                 double cpu0 = Convert.ToDouble(Scalar(f, "SELECT SUM(cpu * dt) / SUM(dt) FROM history_watch_data"));
                 var (size0, _, measured) = HistoryWatch.Size(f, null);
                 c.That("watch size measured", size0 > 0);
-                notes.Add($"watch rows: {size0 / (double)rows0:0.0} bytes each at 5 s ({(measured ? "dbstat" : "estimate")})");
+                // the file holds little else, so its pages tell what a row really takes on disk
+                Sql(f, "PRAGMA wal_checkpoint(TRUNCATE);");
+                double real = Convert.ToDouble(Scalar(f, "PRAGMA page_count")) * Convert.ToDouble(Scalar(f, "PRAGMA page_size")) / rows0;
+                c.That("the per-row estimate is not below what a row takes", measured || real <= HistoryWatch.RowBytesEstimate * 1.1, $"{real:0.0} bytes");
+                notes.Add($"watch rows: {size0 / (double)rows0:0.0} bytes each at 5 s ({(measured ? "dbstat" : "estimate")}; file pages {real:0.0} bytes/row)");
 
                 // under the cap: nothing happens
                 HistoryWatch.CapResult cap;

@@ -439,46 +439,28 @@
     $('#spanSeg').appendChild(b);
   };
 
-  /* ---------------- overview: battery card, battery chart, threshold colours ---------------- */
+  /* ---------------- overview: battery in the strip, battery chart, threshold colours ---------------- */
+  // The battery is one line in the overview's strip (a sixth KPI card would wrap onto a row of its own).
   const hasBattery = () => !!state.init?.hasBattery && tabShown('battery');
-  ICONS.batt = '<svg viewBox="0 0 24 24"><rect x="2" y="7" width="18" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M22 11v2M6 10v4M10 10v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
-  I18N.ar['kpi.batt'] = 'البطارية';
-  I18N.en['kpi.batt'] = 'Battery';
-
-  ON_INIT.push(() => {
-    if (!state.init?.hasBattery) return;
-    KPI_DEFS.push({ id: 'batt', color: '--c-net-rx', on: () => hasBattery() });
-    buildKpis();
-  });
-
-  const battText = (b) => {
+  const battHtml = (b) => {
     if (!b) return '';
-    const st = b.state == null ? '' : t(`hs.batt.s${b.state}`);
-    const w = b.rateMw == null ? '' : ` · <b class="num">${fmtWatt(Math.abs(b.rateMw) / 1000)}</b>`;
-    return `<span>${esc(st)}${w}</span>`;
+    const st = b.state == null ? '' : ` · ${esc(t(`hs.batt.s${b.state}`))}`;
+    const w = b.rateMw ? ` · <b class="num">${fmtWatt(Math.abs(b.rateMw) / 1000)}</b>` : '';
+    return `${t('hs.battery')}: <b class="num">${fmtPct(b.percent)}</b>${st}${w}`;
   };
-  const origKpiValues = liveKpiValues;
-  liveKpiValues = function (l) {
-    const v = origKpiValues(l);
-    if (l?.battery) v.batt = { v: N(fmtPct(l.battery.percent)), spark: l.battery.percent, live: battText(l.battery) };
-    return v;
+  const origStrip = renderStrip;
+  renderStrip = function (sum) {
+    origStrip(sum);
+    if (hasBattery()) $('#strip').insertAdjacentHTML('beforeend', `<span class="sep"></span><span id="hsStripBatt">${battHtml(state.live?.battery)}</span>`);
   };
-  const origSpark = drawSpark;
-  drawSpark = function (k, on) {
-    if (k.id !== 'batt') { origSpark(k, on); return; }
-    const pts = state.liveHist.map((l) => [l.ts, l.battery?.percent ?? null]);
-    getChart(`sp-${k.id}`).setOption({
-      animation: false, grid: { left: 0, right: 0, top: 4, bottom: 0 },
-      xAxis: { type: 'time', show: false }, yAxis: { type: 'value', show: false, min: 0, max: 100 },
-      series: [series('', on ? pts : [], cssVar(k.color), { width: 1.5, areaA: 0.28 })],
-    }, true);
-  };
-  // KPI colours from the shared thresholds (CPU, memory, GPU).
+  // KPI colours from the shared thresholds (CPU, memory, GPU); the strip's battery follows the live data.
   const origKpisLive = updateKpisLive;
   updateKpisLive = function () {
     origKpisLive();
     const l = state.live;
     if (state.page !== 'overview' || !l) return;
+    const sb = $('#hsStripBatt');
+    if (sb) sb.innerHTML = battHtml(l.battery);
     const lv = { cpu: levelOf('cpu', l.cpu), mem: levelOf('mem', l.memTotal ? (l.memUsed * 100) / l.memTotal : null), gpu: levelOf('gpu', l.gpu) };
     for (const [id, level] of Object.entries(lv)) {
       const el = $(`#kpi-${id}`);
