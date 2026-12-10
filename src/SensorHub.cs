@@ -105,6 +105,16 @@ internal static class SensorHub
     }
 
     /// <summary>
+    /// Latest reading if it is recent, without waking the reader: the 1-second history buffer (Phase 3) reuses what the
+    /// recorder or the live pages already read instead of making the sensor reader run every second on its own.
+    /// </summary>
+    public static SensorReading? Peek(int maxAgeMs)
+    {
+        if (!_enabled) return null;
+        lock (Gate) return _last is not null && Environment.TickCount64 - _lastAt <= maxAgeMs ? _last : null;
+    }
+
+    /// <summary>
     /// A reading taken within the last second, waiting up to <paramref name="waitMs"/> for it (the recorder).
     /// While the reader is stuck this returns at once, so a hung driver can never stall recording.
     /// </summary>

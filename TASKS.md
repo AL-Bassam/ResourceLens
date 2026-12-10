@@ -124,14 +124,14 @@
 
 ## المرحلة 3 — التاريخ والتحليل (1.5.0)
 
-- [ ] ت3.1 هيكل الوحدة: `src/ModHistory.cs` (المعرّف `history`)، `ui/history.js`، `ui/history.css`، زر وقسم الصفحة في `ui/index.html`، والصفحة في `AppCheck.Pages` (`src/AppCheck.cs` السطر 48).
-- [ ] ت3.2 م3.1 الحلقة الدائرية (600 عينة، مقاييس النظام حسب س10) باستعلام PDH خاص ومؤقت خاص؛ `history.recent`؛ خيار «حيّ (كل ثانية)» في `#spanSeg` (`SPANS`، `ui/app.js` السطر 631). قياس كلفتها بقياس الخلفية مقابل خط الأساس.
-- [ ] ت3.3 م3.2 `history.calendar` (تجميع يومي وساعي من `sys` مع الأحداث من `events` و`network_events` و`rules_events`)؛ قياس زمن الاستعلام على نسخة البيانات؛ الرسم بمكوّنَي `calendar` و`heatmap`.
-- [ ] ت3.4 م3.3 جدولا `history_watch` و`history_watch_data` في `features.db`؛ الملء من `OnSample`؛ الحد والدمج (حسب س11)؛ واجهة تبويب «المراقَبة».
-- [ ] ت3.5 م3.4 البطارية: رفع `user_version`؛ `ALTER TABLE sys ADD COLUMN` بعد النسخة الاحتياطية (ت1.8)؛ إضافة الأعمدة إلى `Store.Insert` (`src/Store.cs` الأسطر 295–337) **وإلى قوائم `Store.Rollup` (الأسطر 390–465)**، و`Queries.SystemSeries` (`src/Queries.cs` السطر 41)، و`src/Exporter.cs`؛ بطاقة KPI.
-- [ ] ت3.6 م3.5 `ui/thresholds.js` و`levelClass`، واستبدال الموضعين الحاليين (`tempClass` السطر 178، وعمود `cpuMax` السطر 853) بها (القيم حسب س12).
-- [ ] ت3.7 اختبار الترقية والدمج: نسخة 1.4.2 ← بناء المرحلة 3؛ صفوف قديمة بلا قيم بطارية تبقى؛ صفوف جديدة تحتفظ بقيم البطارية بعد `Rollup` (يُختبر بفترة `FullResolutionDays` قصيرة على نسخة).
-- [ ] ت3.8 معايير الإنجاز الستة.
+- [x] ت3.1 هيكل الوحدة: `src/ModHistory.cs` (المعرّف `history`)، `ui/history.js`، `ui/history.css`، زر وقسم الصفحة في `ui/index.html`، والصفحة في `AppCheck.Pages` (`src/AppCheck.cs` السطر 48). **مبني:** ومعها `HistoryRecent.cs` و`HistoryCalendar.cs` و`HistoryWatch.cs` و`Thresholds.cs` و`Battery.cs` و`ui/thresholds.js`؛ الصفحة باسم «السجل والتحليل» (انحراف عن «التقويم»؛ `DESIGN.md` القسم 7).
+- [x] ت3.2 م3.1 الحلقة الدائرية (600 عينة، مقاييس النظام حسب س10) باستعلام PDH خاص ومؤقت خاص؛ `history.recent`؛ خيار «حيّ (كل ثانية)» في `#spanSeg` (`SPANS`، `ui/app.js` السطر 631). قياس كلفتها بقياس الخلفية مقابل خط الأساس. **مبني:** 10 مقاييس، 52,800 بايت؛ زر «مباشر · 1 ث» في `#spanSeg` يفتح تبويب العرض الحي بدل إعادة رسم «نظرة عامة» (انحراف)؛ القياس في `PROGRESS.md`.
+- [x] ت3.3 م3.2 `history.calendar` (تجميع يومي وساعي من `sys` مع الأحداث من `events` و`network_events` و`rules_events`)؛ قياس زمن الاستعلام على نسخة البيانات؛ الرسم بمكوّنَي `calendar` و`heatmap`. **مبني؛** جدول أحداث اليوم المحدد لم يُبنَ (العدد في التلميح).
+- [x] ت3.4 م3.3 جدولا `history_watch` و`history_watch_data` في `features.db`؛ الملء من `OnSample`؛ الحد والدمج (حسب س11)؛ واجهة تبويب «المراقَبة». **مبني:** 10 برامج، 50 MB معاً (تقدير بعدد الصفوف × 64 بايت لغياب `dbstat`)، دمج الأقدم إلى دقيقة ثم حذف الأقدم، خارج `RetentionDays`، لا كتابة أثناء الإيقاف.
+- [x] ت3.5 م3.4 البطارية: رفع `user_version`؛ `ALTER TABLE sys ADD COLUMN` بعد النسخة الاحتياطية (ت1.8)؛ إضافة الأعمدة إلى `Store.Insert` (`src/Store.cs` الأسطر 295–337) **وإلى قوائم `Store.Rollup` (الأسطر 390–465)**، و`Queries.SystemSeries` (`src/Queries.cs` السطر 41)، و`src/Exporter.cs`؛ بطاقة KPI. **مبني:** المخطط 5، `batt_pct`/`batt_state`/`batt_rate`؛ سطر في شريط «نظرة عامة» ورسم مستقل بدل بطاقة KPI (انحراف).
+- [x] ت3.6 م3.5 `ui/thresholds.js` و`levelClass`، واستبدال الموضعين الحاليين (`tempClass` السطر 178، وعمود `cpuMax` السطر 853) بها (القيم حسب س12). **مبني:** التعريف الوحيد في `src/Thresholds.cs` (يستعمله `OverlayWindow` أيضاً)؛ الهوامش 15/10/15؛ الجدول في `DESIGN.md` القسم 7.
+- [x] ت3.7 اختبار الترقية والدمج: نسخة 1.4.2 ← بناء المرحلة 3؛ صفوف قديمة بلا قيم بطارية تبقى؛ صفوف جديدة تحتفظ بقيم البطارية بعد `Rollup` (يُختبر بفترة `FullResolutionDays` قصيرة على نسخة). **مختبر:** ترقية v0 وv4 على نسخ بيانات خط الأساس، ودمج البطارية في `--selftest` (`Rollup` الساكن على قاعدة اختبار) بدل تقصير `FullResolutionDays`.
+- [x] ت3.8 معايير الإنجاز الستة. النتائج في `PROGRESS.md` (المرحلة 3).
 
 ---
 

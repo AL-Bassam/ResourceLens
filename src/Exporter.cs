@@ -297,6 +297,28 @@ internal sealed class Exporter(Store store, Queries queries, AppSettings setting
             w.WriteNumber("package_peak", R(Num(sum, "pkgPowerMax")));
             w.WriteEndObject();
         }
+        if (store.HasBatteryColumns) WriteBattery(w, c, from, to);
+        w.WriteEndObject();
+    }
+
+    /// <summary>Battery over the period (schema v5); nothing on a PC without one.</summary>
+    static void WriteBattery(Utf8JsonWriter w, SqliteConnection c, long from, long to)
+    {
+        using var q = c.CreateCommand();
+        q.CommandText = """
+            SELECT MIN(batt_pct), MAX(batt_pct), SUM(CASE WHEN batt_state = 0 THEN dt ELSE 0 END),
+                SUM(CASE WHEN batt_state = 0 THEN batt_rate * dt END) / SUM(CASE WHEN batt_state = 0 AND batt_rate IS NOT NULL THEN dt END)
+            FROM sys WHERE ts >= $f AND ts <= $to AND batt_pct IS NOT NULL
+            """;
+        q.Parameters.AddWithValue("$f", from);
+        q.Parameters.AddWithValue("$to", to);
+        using var r = q.ExecuteReader();
+        if (!r.Read() || r.IsDBNull(0)) return;
+        w.WriteStartObject("battery");
+        w.WriteNumber("charge_min_pct", R(r.GetDouble(0)));
+        w.WriteNumber("charge_max_pct", R(r.GetDouble(1)));
+        w.WriteNumber("minutes_on_battery", Math.Round((r.IsDBNull(2) ? 0 : r.GetDouble(2)) / 60000, 1));
+        if (!r.IsDBNull(3)) w.WriteNumber("discharge_avg_w", R(-r.GetDouble(3) / 1000));
         w.WriteEndObject();
     }
 

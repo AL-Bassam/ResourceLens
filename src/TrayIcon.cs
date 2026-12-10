@@ -55,14 +55,20 @@ internal static class BgNative
 internal static class BgLevel
 {
     /// <summary>
-    /// PLACEHOLDER: Phase 3 owns the colour thresholds. Until its definition replaces this one, "high" is the amber and
-    /// red of the dashboard (--warn / --bad), switched on at 15 points under and at the CPU alert level.
+    /// The tray icon, tray card and widget colours, from the one threshold definition (<see cref="Thresholds"/>): red at
+    /// the CPU alert level, amber <see cref="Thresholds.CpuMargin"/> points below it (the dashboard's --bad / --warn).
     /// </summary>
     public static Color ForCpu(double pct, int alertCpuPercent) =>
-        pct >= alertCpuPercent ? Color.FromArgb(239, 68, 68) : pct >= alertCpuPercent - 15 ? Color.FromArgb(245, 158, 11) : Color.FromArgb(99, 102, 241);
+        pct >= alertCpuPercent ? Color.FromArgb(239, 68, 68) : pct >= alertCpuPercent - Thresholds.CpuMargin ? Color.FromArgb(245, 158, 11) : Color.FromArgb(99, 102, 241);
 
-    /// <summary>PLACEHOLDER for the temperature colour (same values as the overlay: 70 and 85).</summary>
-    public static Color ForTemp(double? c) => c is null ? Color.Gray : c >= 85 ? Color.FromArgb(248, 113, 113) : c >= 70 ? Color.FromArgb(251, 191, 36) : Color.FromArgb(74, 222, 128);
+    /// <summary>The temperature colour, from <see cref="Thresholds"/> (red at the temperature alert, amber below it).</summary>
+    public static Color ForTemp(double? c, AppSettings s) => Thresholds.Level("temp", c, s) switch
+    {
+        2 => Color.FromArgb(248, 113, 113),
+        1 => Color.FromArgb(251, 191, 36),
+        0 => Color.FromArgb(74, 222, 128),
+        _ => Color.Gray,
+    };
 }
 
 /// <summary>Draws the live tray icon: the CPU load as a number on a rounded square.</summary>

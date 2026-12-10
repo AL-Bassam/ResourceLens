@@ -51,7 +51,11 @@ internal sealed class OverlayWindow : Form
     static readonly Color CCpu = Color.FromArgb(129, 140, 248), CGpu = Color.FromArgb(244, 114, 182), CRam = Color.FromArgb(34, 211, 238),
         CNet = Color.FromArgb(52, 211, 153), CPow = Color.FromArgb(251, 191, 36), CDim = Color.FromArgb(160, 168, 186), CVal = Color.FromArgb(245, 247, 250);
 
-    static Color TempColor(double? c) => c is null ? CVal : c >= 85 ? Color.FromArgb(248, 113, 113) : c >= 70 ? Color.FromArgb(251, 191, 36) : Color.FromArgb(74, 222, 128);
+    // Boundaries from Thresholds (the one definition, shared with the dashboard).
+    Color TempColor(double? c) => Thresholds.Level("temp", c, _s) switch
+    {
+        -1 => CVal, 2 => Color.FromArgb(248, 113, 113), 1 => Color.FromArgb(251, 191, 36), _ => Color.FromArgb(74, 222, 128),
+    };
 
     static string Mhz(double? v) => v is null ? "—" : v >= 1000 ? $"{v / 1000:0.00} GHz" : $"{v:0} MHz";
     static string Bytes(double? b) => b is null ? "—" : b >= 1073741824 ? $"{b / 1073741824:0.0} GB" : $"{b / 1048576:0} MB";

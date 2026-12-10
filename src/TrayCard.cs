@@ -107,7 +107,7 @@ internal sealed class TrayCard : Form
                 sn.CpuTemp is { } ct ? $"CPU {ct:0}°C" : null,
                 sn.GpuTemp is { } gt ? $"GPU {gt:0}°C" : null,
             }.Where(x => x is not null));
-            rows.Add(new Row(ar ? "الحرارة" : "Temp", t, null, BgLevel.ForTemp(sn.CpuTemp ?? sn.GpuTemp)));
+            rows.Add(new Row(ar ? "الحرارة" : "Temp", t, null, BgLevel.ForTemp(sn.CpuTemp ?? sn.GpuTemp, set)));
         }
         foreach (var p in s.Processes.OrderByDescending(p => p.Cpu).Take(3).Where(p => p.Cpu >= 0.5))
             rows.Add(new Row("  " + (p.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? p.Name[..^4] : p.Name), $"{p.Cpu:0.0}%", null, Color.Gray));

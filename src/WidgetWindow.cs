@@ -217,13 +217,13 @@ internal sealed class WidgetWindow : Form
 
             var cpu = new List<(string, Color)>();
             if (items.Contains("cpu")) cpu.Add(($"{d.Cpu:0}%", BgLevel.ForCpu(d.Cpu, _s.AlertCpuPercent) is var lv && lv.R > 200 ? lv : CVal));
-            if (items.Contains("cpuTemp") && d.CpuTemp is not null) cpu.Add(($"{d.CpuTemp:0}°C", BgLevel.ForTemp(d.CpuTemp)));
+            if (items.Contains("cpuTemp") && d.CpuTemp is not null) cpu.Add(($"{d.CpuTemp:0}°C", BgLevel.ForTemp(d.CpuTemp, _s)));
             if (items.Contains("cpuClock") && d.CpuMhz is not null) cpu.Add((Mhz(d.CpuMhz), CDim));
             if (cpu.Count > 0) rows.Add(("CPU", CCpu, cpu));
 
             var gpu = new List<(string, Color)>();
             if (items.Contains("gpu")) gpu.Add(($"{d.Gpu:0}%", CVal));
-            if (items.Contains("gpuTemp") && d.GpuTemp is not null) gpu.Add(($"{d.GpuTemp:0}°C", BgLevel.ForTemp(d.GpuTemp)));
+            if (items.Contains("gpuTemp") && d.GpuTemp is not null) gpu.Add(($"{d.GpuTemp:0}°C", BgLevel.ForTemp(d.GpuTemp, _s)));
             if (items.Contains("gpuClock") && d.GpuMhz is not null) gpu.Add((Mhz(d.GpuMhz), CDim));
             if (gpu.Count > 0) rows.Add(("GPU", CGpu, gpu));
 

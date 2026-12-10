@@ -503,6 +503,10 @@ internal static partial class SelfTest
             // An older file, as an older version left it: without the columns added since, with the index dropped since.
             void MakeOld(int version)
             {
+                if (version < 5) // battery columns (v5), only where the file has them
+                    foreach (var col in Store.BatteryColumns)
+                        if (Store.HasColumns(con, new[] { col })) Sql(con, $"ALTER TABLE sys DROP COLUMN {col}");
+                if (version == 4) { Sql(con, "DROP INDEX IF EXISTS iproc_iid_ts; PRAGMA user_version=4;"); return; } // 1.4.x after its own upgrade
                 if (version < 3)
                     foreach (var col in new[] { "cpu_temp", "cpu_temp_max", "gpu_temp", "gpu_temp_max", "cpu_mhz", "gpu_mhz", "pkg_power", "gpu_power", "gpu_ded", "gpu_shared", "fan_rpm" })
                         Sql(con, $"ALTER TABLE sys DROP COLUMN {col}");
@@ -561,6 +565,27 @@ internal static partial class SelfTest
             Thread.Sleep(1100); // backup names carry the time to the second
             r = Store.Upgrade(con, db);
             c.That("version 3 upgraded", r is { From: 3, To: Store.SchemaVersion, Postponed: null } && r.Backup is not null && Store.Inspect(con).Complete && Backups() == 2, r.ToString());
+
+            // version 4 (1.4.x, stamped): recordable without the battery columns; the upgrade adds them after a backup
+            Thread.Sleep(1100);
+            MakeOld(4);
+            c.That("version 4 recognised", Store.Inspect(con) is { Version: 4, Stamped: true, Recordable: true, Complete: false, NeedsChange: true }, Store.Inspect(con).ToString());
+            c.That("version 4: no battery columns", !Store.HasColumns(con, Store.BatteryColumns));
+            long v4Rows = Rows();
+            sw.Restart();
+            r = Store.Upgrade(con, db);
+            long ms4 = sw.ElapsedMilliseconds;
+            c.That("version 4 upgraded to 5", r is { From: 4, To: Store.SchemaVersion, Postponed: null } && r.Backup is not null && Store.Inspect(con) is { Complete: true, Version: Store.SchemaVersion }
+                && Store.HasColumns(con, Store.BatteryColumns) && Rows() == v4Rows, r.ToString());
+            if (r.Backup is not null && File.Exists(r.Backup))
+            {
+                using var b = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = r.Backup, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
+                b.Open();
+                c.That("version 4 backup is v4 and whole", Store.Inspect(b) is { Version: 4 } && !Store.HasColumns(b, Store.BatteryColumns)
+                    && Convert.ToInt64(Scalar(b, "SELECT count(*) FROM sys")) == v4Rows && Scalar(b, "PRAGMA quick_check") as string == "ok");
+                note += $"; v4 -> v5 with backup in {ms4} ms ({v4Rows} rows)";
+            }
+            SqliteConnection.ClearAllPools();
 
             // only the newest copies are kept
             for (int i = 0; i < 2; i++)
