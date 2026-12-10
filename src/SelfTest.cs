@@ -43,6 +43,9 @@ internal static partial class SelfTest
             });
             using (var disk = new PdhCounters(true, false)) { Thread.Sleep(200); Measure("pdh disk", () => disk.Collect()); }
             using (var gpu = new PdhCounters(false, true)) { Thread.Sleep(200); Measure("pdh gpu engines", () => gpu.Collect(), 20); }
+            // Phase 3: the 1-second buffer's tick (default Track* settings: disk, GPU and network counters) and the battery
+            using (var recent = new RecentSampler(() => new AppSettings(), start: false)) { recent.SetRunning(true); recent.Tick(); Thread.Sleep(200); Measure("1-second history tick", recent.Tick, 20); }
+            Measure("battery read", () => Battery.Read());
             Measure("NetworkInterface (managed)", () =>
             {
                 long rx = 0;
@@ -198,6 +201,8 @@ internal static partial class SelfTest
             ok &= CheckStoreUpgrade(sb);
             // Phase 2: process management, on programs this test starts itself
             ok &= CheckProc(sb);
+            // Phase 3: history and analysis (ring buffer, battery rollup, watch cap, thresholds, calendar)
+            ok &= CheckHistory(sb);
         }
         catch (Exception ex) { sb.AppendLine("EXCEPTION " + ex); ok = false; }
         sb.AppendLine(ok ? "RESULT OK" : "RESULT FAIL");

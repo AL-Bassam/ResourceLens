@@ -47,7 +47,7 @@ internal static class AppCheck
         }
         catch (TimeoutException) { sb.AppendLine($"picture {Path.GetFileName(file)}: FAIL timed out"); }
     }
-    static readonly string[] Pages = { "overview", "perf", "moments", "live", "processes", "insights", "startup", "services", "network", "rules", "counters", "settings" };
+    static readonly string[] Pages = { "overview", "perf", "moments", "live", "processes", "insights", "startup", "services", "network", "rules", "counters", "history", "settings" };
 
     public static async Task Run(TrayApp app, Api api, CoreWebView2 core, Action exit)
     {
@@ -149,6 +149,8 @@ internal static class AppCheck
                 Call("counters.history", "{\"range\":\"24h\"}");
                 // ---- phase 2: process management (read paths, refusals, and programs this check starts itself)
                 AppCheckProc.Run(Call, Expect, sb);
+                // ---- phase 3: history and analysis (1-second buffer, calendar, long-term watch, thresholds)
+                AppCheckHistory.Run(app, Call, Expect, sb);
                 // estimate first, so the report shows it next to the real sizes below
                 try { sb.AppendLine($"export estimate: {JsonSerializer.Serialize(new Exporter(app.Store, app.Queries, app.Settings).Estimate(from, now, false))}"); }
                 catch (Exception ex) { sb.AppendLine($"export estimate: FAIL {ex.Message}"); }
@@ -196,6 +198,7 @@ internal static class AppCheck
                 }
             }
             await AppCheckProcUi.Run(core, sb, dir);
+            await AppCheckHistory.RunUi(core, sb, dir);
             // gaming overlay: show it, photograph its corner of the screen, hide it again
             if (!app.Settings.OverlayEnabled) app.ToggleOverlay();
             await Task.Delay(3000);
