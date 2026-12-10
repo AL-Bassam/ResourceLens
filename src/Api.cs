@@ -42,6 +42,9 @@ internal sealed class Api(TrayApp app)
         "legacyTask" => LegacyTask(),
         "legacyTaskRemove" => LegacyTaskRemove(),
         "legacyTaskDismiss" => LegacyTaskDismiss(),
+        // ---- phase 4: the "show the window" shortcut (the spec is parsed strictly: HotkeySpec) ----
+        "hotkeyStatus" => app.HotkeyStatus(),
+        "hotkeyCheck" => new { state = app.HotkeyCheck(S(p, "spec", "")) },
         "live" => app.Collector.Latest,
         "ranges" => app.Queries.Boots(),
         "summary" => app.Queries.Summary(L(p, "from"), L(p, "to")),
@@ -168,7 +171,8 @@ internal sealed class Api(TrayApp app)
         next.PausedUntil = now.PausedUntil;
         next.AcpiNotice = now.AcpiNotice;
         next.LegacyTaskNotice = now.LegacyTaskNotice;
+        next.KeepAppOwned(now); // the widget's remembered positions
         string? autostartError = app.ApplySettings(next);
-        return new { settings = app.Settings, autostartError, autostartRunKey = Autostart.RunKeyEnabled() };
+        return new { settings = app.Settings, autostartError, autostartRunKey = Autostart.RunKeyEnabled(), hotkey = app.HotkeyStatus() };
     }
 }

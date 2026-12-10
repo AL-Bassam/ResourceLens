@@ -15,13 +15,13 @@ internal sealed class OverlayWindow : Form
     public static readonly string[] AllItems = { "cpu", "cpuTemp", "cpuClock", "gpu", "gpuTemp", "gpuClock", "ram", "vram", "power", "net", "fan", "time" };
 
     readonly System.Windows.Forms.Timer _timer = new() { Interval = 1000 };
-    readonly OverlaySampler _sampler;
+    readonly SamplerLease _sampler; // shared with the desktop widget (WidgetWindow.cs)
     AppSettings _s;
 
     public OverlayWindow(AppSettings s)
     {
         _s = s;
-        _sampler = new OverlaySampler();
+        _sampler = new SamplerLease();
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;

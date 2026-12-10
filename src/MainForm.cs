@@ -256,6 +256,7 @@ internal sealed class MainForm : Form
                 // UI-thread methods (dialogs, shell)
                 "exportCsv" => ExportCsv(p),
                 "exportJson" => await ExportJsonAsync(p),
+                "exportPageCsv" => CsvExport.Save(this, p), // the table the page is showing (validated in CsvExport.Parse)
                 "openDataFolder" => Shell(AppSettings.DataDir),
                 "openFileLocation" => ShowInExplorer(p.ValueKind == JsonValueKind.Object && p.TryGetProperty("path", out var fp) && fp.ValueKind == JsonValueKind.String ? fp.GetString() : null),
                 "restartAsAdmin" => Do(Program.RestartElevated),

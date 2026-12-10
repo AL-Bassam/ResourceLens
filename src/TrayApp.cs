@@ -7,7 +7,7 @@ using System.Runtime.InteropServices;
 namespace ResourceLens;
 
 /// <summary>Owns the collector, the tray icon and (on demand) the dashboard window.</summary>
-internal sealed class TrayApp : ApplicationContext
+internal sealed partial class TrayApp : ApplicationContext
 {
     readonly NotifyIcon _tray;
     readonly Store _store;
@@ -103,7 +103,7 @@ internal sealed class TrayApp : ApplicationContext
         if (devMode) { _dev = new DevServer(this); _collector.WantDetail = true; }
 #endif
 
-        _hotkey = new HotkeyWindow(() => _ui.BeginInvoke(ToggleOverlay));
+        _hotkey = new HotkeyWindow(() => _ui.BeginInvoke(ToggleOverlay), () => _ui.BeginInvoke(ShowWindow));
         UpdateOverlay();
         StartupTrace.Ready();
 
@@ -222,6 +222,7 @@ internal sealed class TrayApp : ApplicationContext
 
     void UpdateOverlay()
     {
+        UpdateBackground(); // live tray icon, card, desktop widget, show-window shortcut (TrayBackground.cs)
         _hotkey.SetEnabled(_settings.OverlayHotkey);
         if (_settings.OverlayEnabled)
         {
@@ -248,6 +249,7 @@ internal sealed class TrayApp : ApplicationContext
         var ov = new ToolStripMenuItem(Ar ? "الشاشة العائمة (Ctrl+Shift+O)" : "Gaming overlay (Ctrl+Shift+O)") { Checked = _settings.OverlayEnabled };
         ov.Click += (_, _) => ToggleOverlay();
         menu.Items.Add(ov);
+        menu.Items.Add(WidgetMenuItem());
         menu.Items.Add(new ToolStripSeparator());
         var pause = RecordingPause.State(_settings);
         if (pause.Paused)
@@ -303,8 +305,8 @@ internal sealed class TrayApp : ApplicationContext
     {
         var p = PauseState;
         _shownPaused = p.Paused;
-        _tray.Icon = p.Paused ? _pausedIcon ??= MakePausedIcon() : AppIcon;
-        if (p.Paused) _tray.Text = Tip("ResourceLens — " + PauseText(p));
+        RefreshBackgroundPause(p.Paused);
+        if (p.Paused) SetTrayText(Tip("ResourceLens — " + PauseText(p)));
         BuildMenu();
         _form?.PushPause(p);
     }
@@ -454,7 +456,7 @@ internal sealed class TrayApp : ApplicationContext
         _ui.BeginInvoke(() =>
         {
             if (pauseChanged && PauseState.Paused != _shownPaused) RefreshPause();
-            _tray.Text = Tip(tip);
+            BackgroundUpdate(s, Tip(tip));
             _form?.PushLive(s);
         });
         CheckAcpiNotice(s);
@@ -545,6 +547,7 @@ internal sealed class TrayApp : ApplicationContext
             _watchdog.Dispose();
             _overlay?.Dispose();
             _hotkey.Dispose();
+            DisposeBackground();
 #if DEBUG
             _dev?.Dispose();
 #endif
