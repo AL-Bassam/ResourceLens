@@ -3,8 +3,12 @@ using Microsoft.Data.Sqlite;
 
 namespace ResourceLens;
 
-/// <summary>One process as the add-on modules see it at a sample (Cpu in % of the whole machine, Net* in bytes this interval).</summary>
-public sealed record FeatureProc(uint Pid, long Created, string Name, double Cpu, long Mem, int Priority, uint ParentPid, long NetRx, long NetTx);
+/// <summary>
+/// One process as the add-on modules see it at a sample (Cpu in % of the whole machine, Net*/Io* in bytes this interval,
+/// Gpu in % or null when the process has no GPU counter).
+/// </summary>
+public sealed record FeatureProc(uint Pid, long Created, string Name, double Cpu, long Mem, int Priority, uint ParentPid, long NetRx, long NetTx,
+    long IoR = 0, long IoW = 0, double? Gpu = null);
 
 /// <summary>
 /// What the collector hands every add-on module after each sample. <paramref name="Recording"/> is false while the

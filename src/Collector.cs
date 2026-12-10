@@ -84,6 +84,8 @@ public sealed class LiveSnapshot
     public double SelfCpu { get; set; }
     public long SelfMem { get; set; }
     public SensorReading? Sensors { get; set; }
+    /// <summary>Charge, power source and rate; null on a machine without a battery (Phase 3).</summary>
+    public BatteryReading? Battery { get; set; }
     public Dictionary<string, double>? GpuEngines { get; set; }
     public List<LiveProcess> Processes { get; set; } = new();
 }
@@ -554,6 +556,7 @@ public sealed class Collector : IDisposable
             SelfCpu = self is null ? 0 : Math.Round(self.Cpu, 3),
             SelfMem = self?.Mem ?? 0,
             Sensors = sens,
+            Battery = ResourceLens.Battery.Read(),
             GpuEngines = s.TrackGpu ? pdh.GpuEngines : null,
             Processes = aggs.OrderByDescending(a => a.Mem).Take(detail ? 150 : 8).Select(a => new LiveProcess
             {
@@ -583,7 +586,8 @@ public sealed class Collector : IDisposable
             Stage("features");
             var fprocs = new List<FeatureProc>(procs.Count);
             foreach (var p in procs)
-                fprocs.Add(new FeatureProc(p.Pid, p.Create, p.Name, p.Cpu, p.Mem, p.Priority, p.ParentPid, p.NetRx, p.NetTx));
+                fprocs.Add(new FeatureProc(p.Pid, p.Create, p.Name, p.Cpu, p.Mem, p.Priority, p.ParentPid, p.NetRx, p.NetTx,
+                    p.IoR, p.IoW, p.HasGpu ? p.Gpu : null));
             // Also while paused: process rules and alerts act on the sample; "Recording" tells modules not to write it.
             Features.OnSample(new FeatureSample(now, dt, cpu, memUsed, memTotal, fg?.Pid ?? 0, fprocs, perProcNet, record));
         }
@@ -617,6 +621,7 @@ public sealed class Collector : IDisposable
             GpuDed = sens?.GpuDedicatedUsed is double gd ? (long)gd : null,
             GpuShared = sens?.GpuSharedUsed is double gs ? (long)gs : null,
             FanRpm = sens?.Fan1Rpm,
+            BattPct = live.Battery?.Percent, BattState = live.Battery?.State, BattRate = live.Battery?.RateMw,
         };
 
         var appRows = new List<ProcSample>();
