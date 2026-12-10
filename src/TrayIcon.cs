@@ -93,11 +93,13 @@ internal static class TrayIconArt
         using var font = new Font("Segoe UI", px, FontStyle.Bold, GraphicsUnit.Pixel);
         using var fmt = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
         // digits sit on the baseline, so the line box is centred a little low: lift the text by a twentieth
-        g.DrawString(s, font, text, new RectangleF(0, -size * 0.04f, size, size), fmt);
+        // when paused the badge takes the lower-right corner, so the number moves up and to the left
+        float dx = paused ? -size * 0.07f : 0f, dy = paused ? -size * 0.12f : -size * 0.04f;
+        g.DrawString(s, font, text, new RectangleF(dx, dy, size, size), fmt);
 
         if (paused)
         {
-            float d = size * 0.46f, x = size - d, y = size - d;
+            float d = size * 0.42f, x = size - d, y = size - d;
             using (var ring = new SolidBrush(Color.White)) g.FillEllipse(ring, x - 0.5f, y - 0.5f, d + 1f, d + 1f);
             using (var amber = new SolidBrush(Color.FromArgb(245, 158, 11))) g.FillEllipse(amber, x + d * 0.06f, y + d * 0.06f, d * 0.88f, d * 0.88f);
             using var bar = new SolidBrush(Color.FromArgb(17, 24, 39));

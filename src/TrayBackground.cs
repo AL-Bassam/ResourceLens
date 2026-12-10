@@ -36,13 +36,22 @@ internal sealed partial class TrayApp
 
         if (s.WidgetEnabled)
         {
-            if (_widget is null || _widget.IsDisposed)
+            try
             {
-                _widget = new WidgetWindow(s, WidgetCommand, SaveWidgetPosition);
-                _widget.SetPaused(PauseState.Paused);
-                _widget.Show();
+                if (_widget is null || _widget.IsDisposed)
+                {
+                    _widget = new WidgetWindow(s, WidgetCommand, SaveWidgetPosition);
+                    _widget.SetPaused(PauseState.Paused);
+                    _widget.Show();
+                }
+                else _widget.Apply(s);
             }
-            else _widget.Apply(s);
+            catch (Exception ex) // a panel that cannot be made must never stop settings from being applied
+            {
+                Log.Write("desktop widget", ex);
+                _widget?.Dispose();
+                _widget = null;
+            }
         }
         else if (_widget is not null) { _widget.Close(); _widget.Dispose(); _widget = null; }
 
@@ -117,7 +126,7 @@ internal sealed partial class TrayApp
     }
 
     /// <summary>The user let go of the widget somewhere: remember it for that monitor. No page refresh: the page's draft is untouched.</summary>
-    void SaveWidgetPosition(string monitor, int x, int y)
+    internal void SaveWidgetPosition(string monitor, int x, int y)
     {
         var next = _settings.Clone();
         next.WidgetMonitor = monitor;
@@ -155,6 +164,47 @@ internal sealed partial class TrayApp
 
     /// <summary>Would this combination be accepted now? Returns the state name; nothing stays registered.</summary>
     internal string HotkeyCheck(string spec) => OnUi(() => StateName(_hotkey.Check(spec)));
+
+    // ---------------- test hooks (--check) ----------------
+
+    /// <summary>What the background pieces are doing now, with this process's GDI and USER object counts.</summary>
+    internal object BackgroundInfo() => OnUi<object>(() =>
+    {
+        var (gdi, user) = BgNative.HandleCounts();
+        return new
+        {
+            liveIcon = _liveIcon?.Active ?? false,
+            liveIconRenders = _liveIcon?.Renders ?? 0,
+            widget = _widget is { IsDisposed: false, Visible: true } w ? new { x = w.Left, y = w.Top, w = w.Width, h = w.Height } : null,
+            hotkey = StateName(_hotkey.ShowState),
+            gdi,
+            user,
+        };
+    });
+
+    /// <summary>Draws the hover card as it would look (a taskbar corner of the main screen) into a PNG, then hides it again.</summary>
+    internal bool CardPreview(string path) => OnUi(() =>
+    {
+        if (_lastSnap is null) return false;
+        _card ??= new TrayCard();
+        var wa = Screen.PrimaryScreen!.WorkingArea;
+        _card.Touch(_lastSnap, PauseState, _settings, IsDarkTheme(), new Point(wa.Right - 40, wa.Bottom));
+        using var bmp = new Bitmap(_card.Width, _card.Height);
+        _card.DrawToBitmap(bmp, new Rectangle(Point.Empty, _card.Size));
+        bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+        _card.HideCard();
+        return true;
+    });
+
+    /// <summary>Copies the screen area under the desktop widget into a PNG.</summary>
+    internal bool WidgetShot(string path) => OnUi(() =>
+    {
+        if (_widget is not { IsDisposed: false, Visible: true } w) return false;
+        using var bmp = new Bitmap(w.Width, w.Height);
+        using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(w.Left, w.Top, 0, 0, bmp.Size, CopyPixelOperation.SourceCopy);
+        bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+        return true;
+    });
 
     void DisposeBackground()
     {

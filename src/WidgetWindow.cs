@@ -84,7 +84,8 @@ internal sealed class WidgetWindow : Form
         get
         {
             var cp = base.CreateParams;
-            cp.ExStyle |= WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | (_s.WidgetClickThrough ? WS_EX_TRANSPARENT : 0);
+            // read by the Form constructor, before this class's own constructor has set _s
+            cp.ExStyle |= WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | (_s?.WidgetClickThrough == true ? WS_EX_TRANSPARENT : 0);
             return cp;
         }
     }
