@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace ResourceLens;
 
-public sealed class AppSettings
+public sealed partial class AppSettings
 {
     /// <summary>Seconds between snapshots (1 - 600).</summary>
     public int IntervalSeconds { get; set; } = 5;
@@ -150,6 +150,7 @@ public sealed class AppSettings
         long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (PausedUntil < -1 || (PausedUntil > 0 && PausedUntil <= now)) PausedUntil = 0;
         else if (PausedUntil > now + RecordingPause.LongestTimedMs) PausedUntil = now + RecordingPause.LongestTimedMs;
+        NormalizeBg(); // tray icon, widget, hotkey (AppSettingsBg.cs)
     }
 
     public const int MaxTitleExcludedApps = 200;
