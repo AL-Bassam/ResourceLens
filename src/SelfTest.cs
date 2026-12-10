@@ -198,6 +198,8 @@ internal static partial class SelfTest
             ok &= CheckStoreUpgrade(sb);
             // Phase 2: process management, on programs this test starts itself
             ok &= CheckProc(sb);
+            // Phase 4: background and UI (shortcut text, settings limits, CSV writer, tray icon pictures and handles)
+            ok &= CheckBackground(sb);
         }
         catch (Exception ex) { sb.AppendLine("EXCEPTION " + ex); ok = false; }
         sb.AppendLine(ok ? "RESULT OK" : "RESULT FAIL");

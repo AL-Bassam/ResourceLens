@@ -149,6 +149,8 @@ internal static class AppCheck
                 Call("counters.history", "{\"range\":\"24h\"}");
                 // ---- phase 2: process management (read paths, refusals, and programs this check starts itself)
                 AppCheckProc.Run(Call, Expect, sb);
+                // ---- phase 4: shortcut, widget, tray icon
+                AppCheckBg.RunApi(app, Call, Expect, sb, dir);
                 // estimate first, so the report shows it next to the real sizes below
                 try { sb.AppendLine($"export estimate: {JsonSerializer.Serialize(new Exporter(app.Store, app.Queries, app.Settings).Estimate(from, now, false))}"); }
                 catch (Exception ex) { sb.AppendLine($"export estimate: FAIL {ex.Message}"); }
@@ -196,6 +198,7 @@ internal static class AppCheck
                 }
             }
             await AppCheckProcUi.Run(core, sb, dir);
+            await AppCheckBg.Run(core, sb, dir);
             // gaming overlay: show it, photograph its corner of the screen, hide it again
             if (!app.Settings.OverlayEnabled) app.ToggleOverlay();
             await Task.Delay(3000);
