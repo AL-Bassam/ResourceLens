@@ -119,6 +119,9 @@
     });
   }
 
+  // baseOption puts the legend at the bottom without room for it; leave space as app.js does for its legend chart
+  const withLegendRoom = (o, opt) => (opt.legend ? { ...o, grid: { ...o.grid, bottom: 30 } } : o);
+
   async function refreshRecent() {
     const since = S.rec?.running && S.rec.t.length ? S.rec.t[S.rec.t.length - 1] : 0;
     const r = await call('history.recent', { since });
@@ -155,7 +158,7 @@
     const pct = { yFmt: (v) => `${v}%`, yMax: 100, valFmt: fmtPct, bytes: { interval: 25 } };
     const C = (n) => cssVar(n);
     const draw = (id, opt, ser) => {
-      const o = tipOpt(baseOption(opt));
+      const o = withLegendRoom(tipOpt(baseOption(opt)), opt);
       getChart(id).setOption({ ...o, animation: false, xAxis: { ...o.xAxis, ...x, axisLabel: { ...o.xAxis.axisLabel, formatter: (v) => fmtClock(v) } }, series: ser }, true);
     };
     const withLines = (s, metric) => ({ ...s, markLine: thresholdLines(metric) });
@@ -378,7 +381,7 @@
     $('#hsWatchTitle').textContent = t('hs.w.chart', { n: it.name });
     const empty = !r.t.length;
     const draw = (cid, opt, ser) => {
-      const o = tipOpt(baseOption(opt));
+      const o = withLegendRoom(tipOpt(baseOption(opt)), opt);
       getChart(cid).setOption({ ...o, graphic: empty ? { type: 'text', left: 'center', top: 'middle', style: { text: t('hs.w.noData'), fill: cssVar('--muted') } } : null, series: ser }, true);
     };
     const C = (n) => cssVar(n);
