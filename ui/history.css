@@ -1,0 +1,37 @@
+/* History & analysis page (Phase 3) and its additions to the overview. */
+.hs-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.hs-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 12px; }
+.hs-tools .input { min-width: 260px; }
+.hs-note { font-size: 12.5px; line-height: 1.7; margin: 0 0 12px; }
+.hs-small { font-size: 11.5px; }
+.hs-live-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; margin-bottom: 10px; }
+
+/* The live 1-second view is marked apart from the recorded spans everywhere it appears. */
+.hs-badge, .seg button.hs-span-live {
+  display: inline-flex; align-items: center; gap: 6px; border: 1px dashed var(--good); color: var(--good);
+  border-radius: 8px; padding: 3px 9px; font-size: 12px; font-weight: 600;
+}
+.hs-badge::before, .seg button.hs-span-live::before {
+  content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--good); animation: hs-pulse 1.6s ease-in-out infinite;
+}
+.seg button.hs-span-live { margin-inline-start: 6px; background: transparent; }
+@keyframes hs-pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .hs-badge::before, .seg button.hs-span-live::before { animation: none; } }
+
+.chart.hs-cal { height: 300px; cursor: pointer; }
+.chart.hs-hours { height: 420px; cursor: pointer; }
+
+.hs-cap { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; margin: 0 0 10px; }
+.hs-cap i { display: block; height: 100%; background: var(--accent); }
+.hs-wtbl { width: 100%; }
+.hs-wtbl tr.sel td { background: var(--accent-soft); }
+.hs-act { white-space: nowrap; display: flex; gap: 10px; justify-content: flex-end; }
+.hs-act .link.danger { color: var(--bad); }
+.hs-state { font-size: 12px; color: var(--muted); }
+.hs-state.on { color: var(--good); font-weight: 600; }
+
+/* Threshold colours on the overview's KPI cards (boundaries: thresholds.js / src/Thresholds.cs). */
+.kpi.lvl-md .kpi-value { color: var(--warn); }
+.kpi.lvl-hi .kpi-value { color: var(--bad); }
+.kpi.lvl-md::before { background: var(--warn) !important; }
+.kpi.lvl-hi::before { background: var(--bad) !important; }

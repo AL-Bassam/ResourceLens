@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="counters.css">
 <link rel="stylesheet" href="safety.css">
 <link rel="stylesheet" href="proc.css">
+<link rel="stylesheet" href="history.css">
 </head>
 <body>
 <div class="app">
@@ -24,6 +25,7 @@
       <button class="nav-item active" data-page="overview"><svg viewBox="0 0 24 24"><path d="M3 13h8V3H3zm0 8h8v-6H3zm10 0h8V11h-8zm0-18v6h8V3z"/></svg><span data-i18n="nav.overview"></span></button>
       <button class="nav-item" data-page="perf"><svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span data-i18n="nav.perf"></span></button>
       <button class="nav-item" data-page="moments"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span data-i18n="nav.moments"></span></button>
+      <button class="nav-item" data-page="history"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 10h18M8 3v4M16 3v4M7 14h2M11 14h2M15 14h2M7 17h2M11 17h2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span data-i18n="nav.history"></span></button>
       <button class="nav-item" data-page="live"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="nav.live"></span></button>
       <button class="nav-item" data-page="processes"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span data-i18n="nav.processes"></span></button>
       <button class="nav-item" data-page="insights"><svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-4 12.7V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.3A7 7 0 0 0 12 2zM9 21h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="nav.insights"></span></button>
@@ -163,6 +165,7 @@
       <section class="page hidden" id="page-network"></section>
       <section class="page hidden" id="page-rules"></section>
       <section class="page hidden" id="page-counters"></section>
+      <section class="page hidden" id="page-history"></section>
 
       <!-- ================= SETTINGS ================= -->
       <section class="page hidden" id="page-settings">
@@ -191,10 +194,12 @@
 <script src="i18n.js"></script>
 <script src="i18n-v3.js"></script>
 <script src="app.js"></script>
+<script src="thresholds.js"></script>
 <script src="safety.js"></script>
 <script src="network.js"></script>
 <script src="rules.js"></script>
 <script src="counters.js"></script>
 <script src="proc.js"></script>
+<script src="history.js"></script>
 </body>
 </html>

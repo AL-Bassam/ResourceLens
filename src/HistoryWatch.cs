@@ -106,12 +106,12 @@ internal static partial class HistoryWatch
         long mergedTo = Scalar(c, tx, "SELECT COALESCE((SELECT value FROM history_meta WHERE key = 'merged_to'), 0)");
         if (before <= cap || rows == 0) return new(before, before, rows, 0, 0, mergedTo, measured);
 
-        double perRow = Math.Max(16, (double)before / rows);
-        long estRows = rows, merged = 0, deleted = 0;
+        long merged = 0, deleted = 0, size = before;
         long maxTs = Scalar(c, tx, "SELECT COALESCE(MAX(ts), 0) FROM history_watch_data");
-        // Merge: oldest day first; never the last hour, so the recent past keeps its full resolution.
+        // Merge: oldest day first; never the last hour, so the recent past keeps its full resolution. The size is
+        // measured again after each day (half-empty pages count too), so the loop stops on the real figure.
         long mergeLimit = (maxTs - 3_600_000) / Minute * Minute;
-        while (estRows * perRow > cap)
+        while (size > cap)
         {
             long from = Math.Max(mergedTo, Scalar(c, tx, "SELECT COALESCE(MIN(ts), 0) FROM history_watch_data WHERE ts >= $f", ("$f", mergedTo)));
             from = from / Minute * Minute;
@@ -132,22 +132,25 @@ internal static partial class HistoryWatch
                 """, ("$f", from), ("$t", to));
             long n1 = Scalar(c, tx, "SELECT COUNT(*) FROM history_watch_data WHERE ts >= $f AND ts < $t", ("$f", from), ("$t", to));
             merged += n0 - n1;
-            estRows -= n0 - n1;
             mergedTo = to;
+            size = Size(c, tx).Bytes;
         }
         Exec(c, tx, "INSERT OR REPLACE INTO history_meta(key, value) VALUES ('merged_to', $v)", ("$v", mergedTo));
 
-        // Still over: drop the oldest rows (all programs alike), a little more than needed so this does not run hourly.
-        if (estRows * perRow > cap)
+        // Still over: drop the oldest rows (all programs alike), down to 95 % of the cap so this does not run every
+        // hour. The newest sample is always kept. At most three rounds, each measured again.
+        for (int round = 0; round < 3 && size > cap; round++)
         {
-            long drop = (long)Math.Ceiling(estRows - cap * 0.95 / perRow);
-            drop = Math.Clamp(drop, 1, estRows);
-            long cut = Scalar(c, tx, "SELECT COALESCE((SELECT ts FROM history_watch_data ORDER BY ts LIMIT 1 OFFSET $n), $max + 1)",
-                ("$n", drop - 1), ("$max", maxTs));
-            long n0 = Scalar(c, tx, "SELECT COUNT(*) FROM history_watch_data");
+            var (_, n0, _) = Size(c, tx);
+            if (n0 <= 1) break;
+            double perRow = Math.Max(16, (double)size / n0);
+            long drop = Math.Clamp((long)Math.Ceiling(n0 - cap * 0.95 / perRow), 1, n0 - 1);
+            long cut = Scalar(c, tx, "SELECT ts FROM history_watch_data ORDER BY ts LIMIT 1 OFFSET $n", ("$n", drop - 1));
+            if (cut >= maxTs) cut = maxTs - 1;
             Exec(c, tx, "DELETE FROM history_watch_data WHERE ts <= $cut", ("$cut", cut));
-            deleted = n0 - Scalar(c, tx, "SELECT COUNT(*) FROM history_watch_data");
-            estRows -= deleted;
+            var (s1, n1, _) = Size(c, tx);
+            deleted += n0 - n1;
+            size = s1;
         }
         var (after, rowsAfter, _) = Size(c, tx);
         return new(before, after, rowsAfter, merged, deleted, mergedTo, measured);

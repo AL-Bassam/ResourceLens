@@ -187,7 +187,8 @@ function fmtFull(ts, seconds) {
 function fmtClock(ts, seconds = true) { return ts ? new Intl.DateTimeFormat(locale(), { hour: 'numeric', minute: '2-digit', ...(seconds ? { second: '2-digit' } : {}) }).format(new Date(ts)) : '—'; }
 function fmtDay(ts) { return new Intl.DateTimeFormat(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(ts)); }
 function fmtTemp(v) { return v == null || isNaN(v) ? '—' : `${nf(0).format(v)}°C`; }
-function tempClass(v) { return v == null ? '' : v >= 85 ? 'temp-hot' : v >= 70 ? 'temp-warm' : 'temp-ok'; }
+// Boundaries: thresholds.js (the one definition, src/Thresholds.cs).
+function tempClass(v) { return ['', 'temp-ok', 'temp-warm', 'temp-hot'][levelOf('temp', v) + 1]; }
 function fmtMhz(v) { return v == null || isNaN(v) ? '—' : v >= 1000 ? `${nf(2).format(v / 1000)} GHz` : `${nf(0).format(v)} MHz`; }
 function fmtWatt(v) { return v == null || isNaN(v) ? '—' : `${nf(1).format(v)} W`; }
 function fmtInterval(sec) { return sec >= 60 ? `${sec / 60}${t('u.min')}` : `${sec}${t('u.s')}`; }
@@ -872,7 +873,7 @@ const PROC_COLS = [
   { key: 'memMax', label: 'col.memPeak', r: true, sort: (p) => p.memMax, render: (p) => `<span class="num">${fmtBytes(p.memMax)}</span>` },
   { key: 'memSlopeMBh', label: 'col.growth', r: true, sort: (p) => p.memSlopeMBh, render: (p) => growthCell(p) },
   { key: 'cpuAvg', label: 'col.cpuAvg', r: true, sort: (p) => p.cpuAvg, render: (p, m) => barCell(fmtPct(p.cpuAvg), p.cpuAvg / m.cpu, cssVar('--c-cpu')) },
-  { key: 'cpuMax', label: 'col.cpuPeak', r: true, sort: (p) => p.cpuMax, render: (p) => `<span class="num ${p.cpuMax >= 80 ? 'heat-hi' : p.cpuMax >= 40 ? 'heat-md' : ''}">${fmtPct(p.cpuMax)}</span>` },
+  { key: 'cpuMax', label: 'col.cpuPeak', r: true, sort: (p) => p.cpuMax, render: (p) => `<span class="num ${levelClass('cpu', p.cpuMax, 'heat')}">${fmtPct(p.cpuMax)}</span>` },
   { key: 'ioR', label: 'col.diskR', r: true, sort: (p) => p.ioR, render: (p) => `<span class="num">${fmtBytes(p.ioR)}</span>` },
   { key: 'ioW', label: 'col.diskW', r: true, sort: (p) => p.ioW, render: (p) => `<span class="num">${fmtBytes(p.ioW)}</span>` },
   { key: 'net', label: 'col.net', r: true, sort: (p) => (p.netRx || 0) + (p.netTx || 0), render: (p) => `<span class="num">${p.netRx == null ? '—' : fmtBytes((p.netRx || 0) + (p.netTx || 0))}</span>` },
