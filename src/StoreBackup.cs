@@ -34,10 +34,27 @@ internal sealed class StoreUpgradeException(string reason, string? detail) : Exc
 public sealed partial class Store
 {
     /// <summary>
-    /// 1 = first release; 2 = foreground window columns; 3 = sensor columns; 4 = per-process index dropped.
+    /// 1 = first release; 2 = foreground window columns; 3 = sensor columns; 4 = per-process index dropped;
+    /// 5 = battery columns (batt_pct, batt_state, batt_rate).
     /// Raise it with every schema change and add the step to <see cref="Migrate"/>.
     /// </summary>
-    internal const int SchemaVersion = 4;
+    internal const int SchemaVersion = 5;
+
+    /// <summary>Added in v5. <see cref="Insert"/>, <see cref="Rollup(SqliteConnection, long, long, bool)"/> and the queries use them only when present.</summary>
+    internal static readonly string[] BatteryColumns = { "batt_pct", "batt_state", "batt_rate" };
+
+    /// <summary>The file has the battery columns (v5). False only while an upgrade is postponed for lack of a backup.</summary>
+    public bool HasBatteryColumns { get; private set; }
+
+    internal static bool HasColumns(SqliteConnection c, IEnumerable<string> names)
+    {
+        var cols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using var q = c.CreateCommand();
+        q.CommandText = "PRAGMA table_info(sys)";
+        using var r = q.ExecuteReader();
+        while (r.Read()) cols.Add(r.GetString(1));
+        return names.All(cols.Contains);
+    }
 
     /// <summary>
     /// Backups kept in all, the one just made included. Two, so that the copy from before a faulty upgrade survives
@@ -105,9 +122,11 @@ public sealed partial class Store
         bool foreground = cols.Contains("fg_iid") && cols.Contains("fg_title");
         bool sensors = SensorColumns.All(cols.Contains);
         bool oldIndex = objects.Contains("iproc_iid_ts");
-        bool complete = tables && foreground && sensors && !oldIndex && Indexes.All(objects.Contains);
-        int inferred = !foreground ? 1 : !sensors ? 2 : oldIndex ? 3 : SchemaVersion;
+        bool battery = BatteryColumns.All(cols.Contains);
+        bool complete = tables && foreground && sensors && battery && !oldIndex && Indexes.All(objects.Contains);
+        int inferred = !foreground ? 1 : !sensors ? 2 : oldIndex ? 3 : !battery ? 4 : SchemaVersion;
         int version = stamped > 0 ? (int)Math.Min(stamped, int.MaxValue) : inferred;
+        // Recordable without the battery columns too: the writes and rollups leave them out while they are missing.
         return new(false, version, stamped > 0, complete, tables && foreground && sensors);
     }
 
@@ -173,7 +192,8 @@ public sealed partial class Store
         return new(state.Version, SchemaVersion, backup, bytes, backupMs, null, null);
     }
 
-    /// <summary>Every schema step, each one safe to repeat. Add-only, apart from the v4 index removal.</summary>
+    /// <summary>Every schema step, each one safe to repeat. Add-only, apart from the v4 index removal. Note that
+    /// <see cref="Schema"/> (run first) cannot add columns to an existing table: each new column needs its ALTER here.</summary>
     static void Migrate(SqliteConnection c, SqliteTransaction tx)
     {
         void Exec(SqliteConnection conn, string sql)
@@ -202,6 +222,9 @@ public sealed partial class Store
         // page writes per sample; per-process reads scan the time range of the primary key instead. (proc_nid_ts stays:
         // grouping a long range by application without it means sorting every row.)
         Exec(c, "DROP INDEX IF EXISTS iproc_iid_ts;");
+        // v4 -> v5: battery charge, state and power (NULL on a PC without a battery, and in every older row)
+        foreach (var col in BatteryColumns)
+            if (!cols.Contains(col)) Exec(c, $"ALTER TABLE sys ADD COLUMN {col} {(col == "batt_pct" ? "REAL" : "INTEGER")};");
     }
 
     /// <summary>A verified copy of the database as it is now. Returns its path, or the reason there is none.</summary>

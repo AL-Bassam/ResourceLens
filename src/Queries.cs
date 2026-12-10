@@ -43,7 +43,14 @@ public sealed partial class Queries(Store store)
         long b = Bucket(from, to, points);
         using var c = store.OpenReader();
         using var q = c.CreateCommand();
-        q.CommandText = """
+        // Battery (schema v5): charge and power as time-weighted means, the state as its lowest value (0 = on battery).
+        string batt = store.HasBatteryColumns
+            ? """
+              SUM(batt_pct*dt)/SUM(CASE WHEN batt_pct IS NULL THEN NULL ELSE dt END), MIN(batt_state),
+                  SUM(batt_rate*dt)/SUM(CASE WHEN batt_rate IS NULL THEN NULL ELSE dt END),
+              """
+            : "NULL, NULL, NULL,";
+        q.CommandText = $$"""
             SELECT ts/$b*$b AS t,
                 SUM(cpu*dt)/SUM(CASE WHEN cpu IS NULL THEN NULL ELSE dt END), MAX(cpu_max),
                 SUM(mem_used*dt)/SUM(CASE WHEN mem_used IS NULL THEN NULL ELSE dt END), MAX(mem_max), MAX(mem_total),
@@ -60,6 +67,7 @@ public sealed partial class Queries(Store store)
                 SUM(gpu_ded*dt)/SUM(CASE WHEN gpu_ded IS NULL THEN NULL ELSE dt END),
                 SUM(gpu_shared*dt)/SUM(CASE WHEN gpu_shared IS NULL THEN NULL ELSE dt END),
                 MAX(fan_rpm),
+                {{batt}}
                 MAX(dt), SUM(dt)
             FROM sys WHERE ts >= $f AND ts <= $to GROUP BY t ORDER BY t
             """;
@@ -67,7 +75,7 @@ public sealed partial class Queries(Store store)
         q.Parameters.AddWithValue("$f", from);
         q.Parameters.AddWithValue("$to", to);
 
-        const int N = 24;
+        const int N = 27;
         var t = new List<long>();
         var cols = Enumerable.Range(0, N).Select(_ => new List<double?>()).ToArray();
         long prevT = long.MinValue;
@@ -99,6 +107,7 @@ public sealed partial class Queries(Store store)
             cpuTemp = cols[13], cpuTempMax = cols[14], gpuTemp = cols[15], gpuTempMax = cols[16],
             cpuMhz = cols[17], gpuMhz = cols[18], pkgPower = cols[19], gpuPower = cols[20],
             gpuDed = cols[21], gpuShared = cols[22], fan = cols[23],
+            batt = cols[24], battState = cols[25], battRate = cols[26],
         };
     }
 
@@ -370,14 +379,16 @@ public sealed partial class Queries(Store store)
         q.Parameters.AddWithValue("$to", to);
         if (!processes)
         {
-            w.WriteLine("time,interval_s,cpu_pct,gpu_pct,ram_used_mb,ram_total_mb,commit_mb,disk_read_bytes,disk_write_bytes,net_rx_bytes,net_tx_bytes,processes");
-            q.CommandText = "SELECT ts,dt,cpu,gpu,mem_used,mem_total,commit_used,disk_r,disk_w,net_rx,net_tx,procs FROM sys WHERE ts >= $f AND ts <= $to ORDER BY ts";
+            // battery_state: 0 = on battery, 1 = plugged in, 2 = charging; empty on a PC without a battery
+            w.WriteLine("time,interval_s,cpu_pct,gpu_pct,ram_used_mb,ram_total_mb,commit_mb,disk_read_bytes,disk_write_bytes,net_rx_bytes,net_tx_bytes,processes,battery_pct,battery_state,battery_rate_mw");
+            string batt = store.HasBatteryColumns ? "batt_pct,batt_state,batt_rate" : "NULL,NULL,NULL";
+            q.CommandText = $"SELECT ts,dt,cpu,gpu,mem_used,mem_total,commit_used,disk_r,disk_w,net_rx,net_tx,procs,{batt} FROM sys WHERE ts >= $f AND ts <= $to ORDER BY ts";
             using var r = q.ExecuteReader();
             while (r.Read())
                 w.WriteLine(string.Join(',',
                     DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(0)).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss"),
                     r.GetInt64(1) / 1000.0, Cell(r, 2), Cell(r, 3), Mb(r, 4), Mb(r, 5), Mb(r, 6),
-                    Cell(r, 7), Cell(r, 8), Cell(r, 9), Cell(r, 10), Cell(r, 11)));
+                    Cell(r, 7), Cell(r, 8), Cell(r, 9), Cell(r, 10), Cell(r, 11), Cell(r, 12), Cell(r, 13), Cell(r, 14)));
         }
         else
         {

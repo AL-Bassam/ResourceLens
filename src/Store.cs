@@ -13,6 +13,9 @@ public sealed class SysSample
     public double? CpuTemp, GpuTemp, CpuMhz, GpuMhz, PkgPower, GpuPower;
     public long? GpuDed, GpuShared;
     public int? FanRpm;
+    /// <summary>Battery (schema v5): charge %, 0/1/2 = on battery / plugged in / charging, power in mW (+ = charging).</summary>
+    public double? BattPct;
+    public int? BattState, BattRate;
 }
 
 public sealed class ProcSample
@@ -79,6 +82,7 @@ public sealed partial class Store : IDisposable
         // Schema: created for a new file; an existing file is changed only after a verified backup (StoreBackup.cs).
         try { LastUpgrade = Upgrade(_writer, DbPath); }
         catch { _writer.Dispose(); SqliteConnection.ClearAllPools(); throw; }
+        HasBatteryColumns = HasColumns(_writer, BatteryColumns);
         Stage = "compact";
         CompactOnce();
         Stage = "repair";
@@ -97,7 +101,8 @@ public sealed partial class Store : IDisposable
                 disk_r INTEGER, disk_w INTEGER, net_rx INTEGER, net_tx INTEGER,
                 procs INTEGER, fg_iid INTEGER, fg_title INTEGER,
                 cpu_temp REAL, cpu_temp_max REAL, gpu_temp REAL, gpu_temp_max REAL, cpu_mhz REAL, gpu_mhz REAL,
-                pkg_power REAL, gpu_power REAL, gpu_ded INTEGER, gpu_shared INTEGER, fan_rpm INTEGER);
+                pkg_power REAL, gpu_power REAL, gpu_ded INTEGER, gpu_shared INTEGER, fan_rpm INTEGER,
+                batt_pct REAL, batt_state INTEGER, batt_rate INTEGER);
             CREATE TABLE IF NOT EXISTS names(
                 id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
                 path TEXT, descr TEXT, icon BLOB, resolved INTEGER NOT NULL DEFAULT 0);
@@ -312,17 +317,21 @@ public sealed partial class Store : IDisposable
         {
             if (_disposed) return;
             using var tx = _writer.BeginTransaction();
-            _insSys ??= Prepare("""
+            // The battery columns exist from schema v5 on. A file whose upgrade was postponed (no room for the backup)
+            // is still recorded into, without them, until the next start manages the upgrade.
+            bool batt = HasBatteryColumns;
+            _insSys ??= Prepare($"""
                 INSERT OR REPLACE INTO sys(ts,dt,boot,cpu,cpu_max,gpu,gpu_max,mem_used,mem_max,mem_total,commit_used,commit_limit,disk_r,disk_w,net_rx,net_tx,procs,fg_iid,fg_title,
-                    cpu_temp,cpu_temp_max,gpu_temp,gpu_temp_max,cpu_mhz,gpu_mhz,pkg_power,gpu_power,gpu_ded,gpu_shared,fan_rpm)
+                    cpu_temp,cpu_temp_max,gpu_temp,gpu_temp_max,cpu_mhz,gpu_mhz,pkg_power,gpu_power,gpu_ded,gpu_shared,fan_rpm{(batt ? ",batt_pct,batt_state,batt_rate" : "")})
                 VALUES($ts,$dt,$boot,$cpu,$cpu,$gpu,$gpu,$mu,$mu,$mt,$cu,$cl,$dr,$dw,$nr,$nt,$pr,$fi,$ft,
-                    $ct,$ct,$gt,$gt,$cm,$gm,$pp,$gp,$gd,$gs,$fan)
-                """, "$ts", "$dt", "$boot", "$cpu", "$gpu", "$mu", "$mt", "$cu", "$cl", "$dr", "$dw", "$nr", "$nt", "$pr", "$fi", "$ft",
-                "$ct", "$gt", "$cm", "$gm", "$pp", "$gp", "$gd", "$gs", "$fan");
+                    $ct,$ct,$gt,$gt,$cm,$gm,$pp,$gp,$gd,$gs,$fan{(batt ? ",$bp,$bs,$br" : "")})
+                """, new[] { "$ts", "$dt", "$boot", "$cpu", "$gpu", "$mu", "$mt", "$cu", "$cl", "$dr", "$dw", "$nr", "$nt", "$pr", "$fi", "$ft",
+                "$ct", "$gt", "$cm", "$gm", "$pp", "$gp", "$gd", "$gs", "$fan" }.Concat(batt ? new[] { "$bp", "$bs", "$br" } : Array.Empty<string>()).ToArray());
             _insSys.Transaction = tx;
             Bind(_insSys, s.Ts, s.Dt, s.Boot, s.Cpu, s.Gpu, s.MemUsed, s.MemTotal, s.CommitUsed, s.CommitLimit,
                 s.DiskR, s.DiskW, s.NetRx, s.NetTx, s.Procs, s.FgIid, s.FgTitle,
-                s.CpuTemp, s.GpuTemp, s.CpuMhz, s.GpuMhz, s.PkgPower, s.GpuPower, s.GpuDed, s.GpuShared, s.FanRpm);
+                s.CpuTemp, s.GpuTemp, s.CpuMhz, s.GpuMhz, s.PkgPower, s.GpuPower, s.GpuDed, s.GpuShared, s.FanRpm,
+                s.BattPct, s.BattState, s.BattRate);
             _insSys.ExecuteNonQuery();
 
             _insProc ??= Prepare("""
@@ -360,7 +369,8 @@ public sealed partial class Store : IDisposable
 
     static void Bind(SqliteCommand c, params object?[] values)
     {
-        for (int i = 0; i < values.Length; i++) c.Parameters[i].Value = values[i] ?? DBNull.Value;
+        // Values beyond the statement's parameters are columns the file does not have yet (see Insert).
+        for (int i = 0; i < Math.Min(values.Length, c.Parameters.Count); i++) c.Parameters[i].Value = values[i] ?? DBNull.Value;
     }
 
     // ---------------- Maintenance ----------------
@@ -403,17 +413,32 @@ public sealed partial class Store : IDisposable
 
     void Rollup(long olderThan, long bucket)
     {
+        lock (_writeLock) Rollup(_writer, olderThan, bucket, HasBatteryColumns);
+    }
+
+    /// <summary>Rolls rows older than <paramref name="olderThan"/> into <paramref name="bucket"/>-ms rows (static for --selftest).</summary>
+    internal static void Rollup(SqliteConnection writer, long olderThan, long bucket, bool batt)
+    {
         long cut = olderThan / bucket * bucket;
-        lock (_writeLock)
         {
-            using var tx = _writer.BeginTransaction();
-            using var c = _writer.CreateCommand();
+            using var tx = writer.BeginTransaction();
+            using var c = writer.CreateCommand();
             c.Transaction = tx;
             c.CommandTimeout = 600;
             c.Parameters.AddWithValue("$cut", cut);
             c.Parameters.AddWithValue("$b", bucket);
+            // The battery columns (v5) are carried like the others: a column missing from these lists would be lost
+            // once its rows are rolled up. Charge and power are time-weighted means; the state keeps the lowest value in
+            // the bucket, so a minute that was partly on battery still reads "on battery".
+            string battAgg = batt ? """
+                ,
+                    SUM(batt_pct*dt)/SUM(CASE WHEN batt_pct IS NULL THEN NULL ELSE dt END) AS batt_pct,
+                    MIN(batt_state) AS batt_state,
+                    CAST(SUM(batt_rate*dt)/SUM(CASE WHEN batt_rate IS NULL THEN NULL ELSE dt END) AS INTEGER) AS batt_rate
+                """ : "";
+            string battCols = batt ? ",batt_pct,batt_state,batt_rate" : "";
             // Only buckets that still contain finer-grained rows.
-            c.CommandText = """
+            c.CommandText = $$"""
                 DROP TABLE IF EXISTS temp.bk;
                 CREATE TEMP TABLE bk(b INTEGER PRIMARY KEY);
                 INSERT OR IGNORE INTO bk SELECT ts/$b*$b FROM sys WHERE ts < $cut AND dt < $b*0.9;
@@ -437,7 +462,7 @@ public sealed partial class Store : IDisposable
                     SUM(gpu_power*dt)/SUM(CASE WHEN gpu_power IS NULL THEN NULL ELSE dt END) AS gpu_power,
                     CAST(SUM(gpu_ded*dt)/SUM(CASE WHEN gpu_ded IS NULL THEN NULL ELSE dt END) AS INTEGER) AS gpu_ded,
                     CAST(SUM(gpu_shared*dt)/SUM(CASE WHEN gpu_shared IS NULL THEN NULL ELSE dt END) AS INTEGER) AS gpu_shared,
-                    MAX(fan_rpm) AS fan_rpm
+                    MAX(fan_rpm) AS fan_rpm{{battAgg}}
                 FROM sys WHERE ts/$b*$b IN (SELECT b FROM bk) GROUP BY ts/$b;
 
                 DROP TABLE IF EXISTS temp.pa;
@@ -464,9 +489,9 @@ public sealed partial class Store : IDisposable
                 DELETE FROM proc WHERE ts/$b*$b IN (SELECT b FROM bk);
                 DELETE FROM iproc WHERE ts/$b*$b IN (SELECT b FROM bk);
                 INSERT INTO sys(ts,dt,boot,cpu,cpu_max,gpu,gpu_max,mem_used,mem_max,mem_total,commit_used,commit_limit,disk_r,disk_w,net_rx,net_tx,procs,fg_iid,fg_title,
-                        cpu_temp,cpu_temp_max,gpu_temp,gpu_temp_max,cpu_mhz,gpu_mhz,pkg_power,gpu_power,gpu_ded,gpu_shared,fan_rpm)
+                        cpu_temp,cpu_temp_max,gpu_temp,gpu_temp_max,cpu_mhz,gpu_mhz,pkg_power,gpu_power,gpu_ded,gpu_shared,fan_rpm{{battCols}})
                     SELECT ts,dt,boot,cpu,cpu_max,gpu,gpu_max,mem_used,mem_max,mem_total,commit_used,commit_limit,disk_r,disk_w,net_rx,net_tx,procs,fg_iid,fg_title,
-                        cpu_temp,cpu_temp_max,gpu_temp,gpu_temp_max,cpu_mhz,gpu_mhz,pkg_power,gpu_power,gpu_ded,gpu_shared,fan_rpm FROM sa;
+                        cpu_temp,cpu_temp_max,gpu_temp,gpu_temp_max,cpu_mhz,gpu_mhz,pkg_power,gpu_power,gpu_ded,gpu_shared,fan_rpm{{battCols}} FROM sa;
                 INSERT INTO proc(ts,nid,pdt,cnt,cpu,cpu_max,gpu,mem,mem_max,ws,commit_b,io_r,io_w,net_rx,net_tx)
                     SELECT ts,nid,pdt,cnt,cpu,cpu_max,gpu,mem,mem_max,ws,commit_b,io_r,io_w,net_rx,net_tx FROM pa;
                 INSERT INTO iproc(ts,iid,pdt,cpu,cpu_max,gpu,mem,mem_max,ws,commit_b,io_r,io_w,net_rx,net_tx)
