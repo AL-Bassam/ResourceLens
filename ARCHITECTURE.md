@@ -58,7 +58,7 @@
 - **المضيف**: مضيف افتراضي `resourcelens.app` (ثابت في `MainForm.cs` السطر 12؛ **منذ مراجعة 1-م: `resourcelens.example`**، القسم 10). لا يُستخدم `SetVirtualHostNameToFolderMapping`؛ بل فلتر `WebResourceRequested` على `https://resourcelens.app/*` (السطر 89) يخدم الملفات من الموارد المضمّنة في التجميعة (`UiResources.Open`)، والأيقونات من `icon/{nid}` (من `names.icon`) و`fileicon?p=<path>` (من الملف مباشرة).
 - **الضوابط الموجودة**: `NewWindowRequested` يُلغى دائماً (السطر 98)؛ أدوات المطوّر وقوائم السياق ومفاتيح المتصفح معطّلة إلا مع مصحِّح (الأسطر 84–88)؛ وسوم المتصفح تعطّل SmartScreen وتحديث المكوّنات (السطر 59). **لا يوجد معالج `NavigationStarting` في أي ملف** (بحثت في `src/` كله: صفر نتائج).
 - **الرسائل**: الصفحة ترسل `{id, method, params}` بـ `chrome.webview.postMessage` (`ui/app.js` الأسطر 83–94)، و`MainForm.OnMessage` (الأسطر 173–205) يرد بـ `{id, result}` أو `{id, error}`. الدفع من C#: `{event:"live", data}` بعد كل عينة و`{event:"settings", data}` عند تغيّر الإعدادات من خارج الصفحة. لا host objects.
-- **التوزيع**: سبع طرق تُنفَّذ على خيط الواجهة (حوارات وصدفة): `exportCsv`، `exportJson`، `openDataFolder`، `openFileLocation`، `restartAsAdmin`، `exitApp`، `saveSettings`. الباقي يذهب إلى `Api.Query` على ThreadPool، وما لا يعرفه `Api.Query` يذهب إلى `Features.Query` الذي يسأل كل وحدة، وإن لم تتعرف عليه وحدة يُرمى `Unknown method`.
+- **التوزيع**: طرق تُنفَّذ على خيط الواجهة (حوارات وصدفة): `exportCsv`، `exportPageCsv` (المرحلة 4)، `exportJson`، `openDataFolder`، `openFileLocation`، `restartAsAdmin`، `exitApp`، `saveSettings`. الباقي يذهب إلى `Api.Query` على ThreadPool، وما لا يعرفه `Api.Query` يذهب إلى `Features.Query` الذي يسأل كل وحدة، وإن لم تتعرف عليه وحدة يُرمى `Unknown method`.
 
 سطح الـ API الحالي (كله، من `src/Api.cs` الأسطر 12–67 والوحدات):
 
@@ -358,17 +358,20 @@ ResourceLens.exe --elevated-op <op> [<arg> ...]
 - **البطارية**: `GetSystemPowerStatus` مع كل عينة مخزَّنة. أعمدة جديدة في `sys`: `batt_pct INTEGER`، `batt_ac INTEGER` (ومعدل الشحن إن تبيّن أنه متاح ومفيد). يستلزم: النسخة الاحتياطية (القسم 11)، ورفع `user_version`، **وإضافة الأعمدة إلى `Store.Insert` وإلى قوائم `Rollup` الثلاث** (القسم 6.1)، وإلى `Queries.SystemSeries` والتصدير.
 - **العتبات الملونة**: منطق عرض فقط في ملف جديد `ui/thresholds.js` يُستدعى من بطاقات KPI والجداول. لا تغيير في التخزين. القيم: س12.
 
-## 15. الخلفية والواجهة (المرحلة 4) — تصميم
+## 15. الخلفية والواجهة (المرحلة 4) — كما بُني
 
-| البند | التصميم | الملفات |
+| البند | ما بُني | الملفات |
 |---|---|---|
-| أيقونة حية | رسم أيقونة بمقاس الدرج (حسب DPI) من نسبة المعالج عند كل حدث `Updated`، واستبدال `NotifyIcon.Icon` فقط إن تغيّرت القيمة المعروضة، مع `DestroyIcon` للمقبض القديم | جديد `src/TrayIcon.cs`؛ `TrayApp.cs` الأسطر 58 و163–174 |
-| بطاقة المرور | نافذة صغيرة بلا إطار تظهر قرب الأيقونة عند `MouseMove` وتختفي عند ابتعاد المؤشر (يُفحص موضعه بمؤقت قصير يعمل فقط والبطاقة ظاهرة). `NotifyIcon.Text` يبقى بديلاً (حدّه 127 حرفاً، السطر 170) | جديد `src/TrayCard.cs` |
-| مراقب سطح المكتب | نافذة طبقية كـ `OverlayWindow` لكنها: تقبل النقر والسحب، تتذكر موضعها، ليست فوق كل النوافذ. تعيد استخدام `OverlaySampler` | جديد `src/WidgetWindow.cs`؛ `AppSettings.cs` |
-| اختصار إظهار النافذة | تعميم `HotkeyWindow` (اليوم اختصار واحد ثابت: المعرّف `0x524C`، ‏Ctrl+Shift+O) إلى جدول (معرّف، مفاتيح، إجراء). فشل `RegisterHotKey` يُبلَّغ في الإعدادات | `HotkeyWindow.cs`، `TrayApp.cs`، `AppSettings.cs` |
-| CSV للصفحة الحالية | كل صفحة تعرّف اختيارياً `exportCsv()` ترجع `{name, header[], rows[][]}`؛ البناء في ملف جديد `ui/export.js`؛ الحفظ بطريقة جسر جديدة `exportPageCsv` على خيط الواجهة (‏`SaveFileDialog`، ‏UTF-8 مع BOM كما في `Queries.ExportCsv`). الخلايا التي تبدأ بـ `=` `+` `-` `@` تُسبق بعلامة اقتباس مفردة | `MainForm.cs`، `ui/export.js`، وأسطر قليلة في كل صفحة |
-| مراقب شريط المهام | اختياري وأخير. نافذة صغيرة فوق منطقة فارغة من شريط المهام، بلا حقن في `explorer.exe` وبلا واجهات غير موثقة. إن لم يثبت على Windows 10 و11 لا يُشحن | جديد `src/TaskbarWindow.cs` |
-
+| أيقونة حية | `TrayIconArt.Render(size, number, fill, paused)` ترسم مربعاً دائرياً برقم من 0 إلى 99 بمقاس `GetSystemMetricsForDpi(SM_CXSMICON)` (16/20/24/32). `TrayIconManager.Show` يصنع صورة جديدة فقط إن تغيّر الرقم أو اللون أو الإيقاف أو المقاس، ويُتلف المقبض القديم بـ `DestroyIcon` بعد أن يحمل الدرج الجديد: مقبض واحد في أي لحظة. أثناء الإيقاف: لون رمادي وشارة إيقاف. الأيقونة الأصلية تُستعاد إن أُغلق الخيار | `src/TrayIcon.cs`، `src/TrayBackground.cs` |
+| بطاقة المرور | `TrayCard` نافذة بلا إطار (`NOACTIVATE`، `TOOLWINDOW`) تُفتح عند `NotifyIcon.MouseMove` قرب حافة شريط المهام، وتُحدَّث من `Updated` وهي ظاهرة، ويخفيها مؤقت 450 ms إذا ابتعد المؤشر. بينما البطاقة مفعّلة يكون `NotifyIcon.Text` فارغاً (لئلا يظهر تلميحان) | `src/TrayCard.cs` |
+| مراقب سطح المكتب | `WidgetWindow`: نافذة طبقية (`UpdateLayeredWindow`)، `WM_NCHITTEST`←`HTCAPTION` للسحب، `WM_MOUSEACTIVATE`←`MA_NOACTIVATE`، تمرير النقرات اختيارياً (`WS_EX_TRANSPARENT`)، شفافية وحجم ومستوى (فوق النوافذ أو عادي). الموضع لكل شاشة (`Screen.DeviceName`) نسبةً إلى زاويتها ويُقيَّد عند تغيّر الشاشات. المصدر `SamplerLease`: عيّنة `OverlaySampler` واحدة بعدّاد استعمال، يُعاد تسليم القراءة إن كانت أحدث من 0.9 ث، فلا يضاعف المراقب وشاشة الألعاب القراءات | `src/WidgetWindow.cs`، سطران في `src/OverlayWindow.cs` |
+| اختصار إظهار النافذة | `HotkeySpec` يحلّل النص حرفياً (Ctrl/Alt/Shift/Win + مفتاح A–Z و0–9 و F1–F24 ومفاتيح مسمّاة، ويشترط Ctrl أو Alt أو Win) إلى شكل قانوني. `HotkeyWindow.SetShow/Check/ShowState`: الفشل يُبلَّغ (`conflict` عند رفض `RegisterHotKey`، و`overlay` إن طابق اختصار الشاشة العائمة، و`invalid`). لا اختصار افتراضياً | `src/HotkeySpec.cs`، `src/HotkeyWindow.cs` |
+| الإعدادات | `AppSettings` صار `partial`؛ الحقول الجديدة وتطبيعها في `AppSettingsBg.cs`. `WidgetMonitor` و`WidgetPositions` يملكهما التطبيق: `KeepAppOwned` يمنع صفحة الإعدادات من محوهما بنسخة قديمة. لا تغيير في المخطط | `src/AppSettingsBg.cs` |
+| ربط التطبيق | `TrayApp` صار `partial`؛ `UpdateBackground()` أول سطر في `UpdateOverlay()` يجعل الأيقونة والبطاقة والمراقب والاختصار مطابقة للإعدادات؛ فشل إنشاء المراقب يُسجَّل ولا يمنع حفظ الإعدادات | `src/TrayBackground.cs` |
+| دوال الجسر | `hotkeyStatus` → `{spec,state}`؛ `hotkeyCheck {spec}` → `{state}` (يسجّل التركيبة لحظة ثم يفرجها)؛ `saveSettings` يعيد الآن `hotkey` أيضاً؛ `exportPageCsv {name,header[],rows[][]}` على خيط الواجهة | `src/Api.cs`، `src/MainForm.cs` |
+| CSV للصفحة الحالية | الصفحة ترسل جدولها (سجل `CSV_EXPORTERS` في `ui/export.js`)؛ `CsvExport.Parse` يتحقق (اسم `[A-Za-z0-9._-]` حتى 60، حتى 64 عموداً و200,000 صف و3,000,000 خلية، لا كائنات في الخلايا)، ثم `SaveFileDialog`، ثم كتابة UTF-8 مع BOM وCRLF. نص يبدأ بـ `=` `+` `-` `@` أو TAB أو CR يُسبق بـ `'`؛ الأرقام تُكتب كما هي بالنقطة | `src/CsvExport.cs`، `ui/export.js` |
+| مراقب شريط المهام | **غير مبني** (قرار مسجَّل في `PROGRESS.md`) | — |
+| دالة الألوان | `BgLevel.ForCpu/ForTemp` في `TrayIcon.cs` **مؤقتة**؛ تُستبدل بتعريف العتبات الملونة للمرحلة 3 عند الدمج | `src/TrayIcon.cs` |
 ## 16. الخدمات وبدء التشغيل والشبكة (المرحلة 5) وصحة الأقراص (المرحلة 6) — تصميم
 
 **المرحلة 5.** وحدة جديدة `src/ModSys.cs` (المعرّف `sys`). صفحتا «بدء التشغيل» و«الخدمات» تُنقلان من `ui/app.js` (الأسطر 1766–1831) إلى `ui/startup.js` و`ui/services.js` كصفحتين مسجَّلتين بـ `registerPage` (نقل بلا تغيير سلوك أولاً، ثم الإضافات).
