@@ -82,7 +82,7 @@
 
 | الجدول | المحتوى | المفتاح |
 |---|---|---|
-| `sys` | صف لكل عينة: 30 عموداً (المعالج، كرت الشاشة، الذاكرة، commit، القرص، الشبكة، عدد العمليات، `fg_iid`، `fg_title`، و11 عمود حساسات) | `ts` |
+| `sys` | صف لكل عينة: 33 عموداً منذ المخطط 5 (المعالج، كرت الشاشة، الذاكرة، commit، القرص، الشبكة، عدد العمليات، `fg_iid`، `fg_title`، و11 عمود حساسات، و`batt_pct REAL` و`batt_state INTEGER` و`batt_rate INTEGER` — المرحلة 3، القسم 14) | `ts` |
 | `names` | التطبيقات: `name` فريد، `path`، `descr`، `icon` BLOB، `resolved` | `id` |
 | `proc` | لكل تطبيق في كل عينة (أعلى المستهلكين) | `(ts, nid)` بلا rowid |
 | `inst` | كل عملية شوهدت: `pid`، `created`، `role`، `detail`، `cmd`، `title`، `first_ts`، `last_ts` | `id`، فريد `(pid, created)` |
@@ -100,9 +100,11 @@
 
 **الدمج (rollup)** (‏`Store.Rollup`، الأسطر 390–465) يعيد كتابة صفوف `sys` و`proc` و`iproc` بقوائم أعمدة صريحة. أي عمود جديد لا يُضاف إلى هذه القوائم يُفقد عند الدمج.
 
+**منذ المرحلة 3 (المخطط 5):** أعمدة البطارية في قوائم `Rollup` الثلاث (التجميع، وقائمة `INSERT`، وقائمة `SELECT`): النسبة والقدرة متوسطان موزونان بالزمن، والحالة `MIN` (دقيقة كان بعضها على البطارية تُقرأ «على البطارية»). `Rollup` صار له شكل ساكن `Rollup(conn, olderThan, bucket, batt)` يختبره `--selftest`. **ملف v4 أُجّلت ترقيته** (لا مساحة للنسخة) يبقى قابلاً للتسجيل: `Store.HasBatteryColumns` يُقرأ بعد `Upgrade`، و`Insert` و`Rollup` و`Queries.SystemSeries` وتصدير CSV (‏`battery_pct,battery_state,battery_rate_mw`) وJSON (كائن `system.battery`: أدنى/أعلى نسبة، دقائق على البطارية، متوسط قدرة التفريغ) تتركها حين تغيب.
+
 ### 6.2 `features.db` (`src/Features.cs`)
 
-ملف صغير للوحدات، مفصول عمداً حتى لا يمس مخطط المسجِّل وإصلاحه. التلف فيه لا يُصلَح: يُنحّى الملف ويبدأ فارغاً. الجداول الحالية: `network_seen`، `network_events`، `rules_events`، `counters_def`، `counters_data`، وكلها بـ `CREATE TABLE IF NOT EXISTS` داخل `Start` الوحدة.
+ملف صغير للوحدات، مفصول عمداً حتى لا يمس مخطط المسجِّل وإصلاحه. التلف فيه لا يُصلَح: يُنحّى الملف ويبدأ فارغاً. الجداول الحالية: `network_seen`، `network_events`، `rules_events`، `counters_def`، `counters_data`، وكلها بـ `CREATE TABLE IF NOT EXISTS` داخل `Start` الوحدة. ومنذ المرحلة 3: `history_watch` و`history_watch_data` و`history_meta` (تُنشأ عند أول برنامج مراقَب؛ القسم 14).
 
 ### 6.3 ملفات أخرى في مجلد البيانات
 
@@ -300,7 +302,7 @@ ResourceLens.exe --elevated-op <op> [<arg> ...]
 
 `src/StoreBackup.cs` (‏`partial class Store`)، يُستدعى من مُنشئ `Store` بعد `SetAsideIfDamaged` وإعدادات الاتصال:
 
-- رقم المخطط `PRAGMA user_version`؛ المخطط الحالي = 4 (`Store.SchemaVersion`). ملف بلا رقم (كل ملفات 1.4.2) يُعرف من بنيته: بلا `fg_iid` = 1، بلا أعمدة الحساسات = 2، مع الفهرس `iproc_iid_ts` = 3، وإلا 4.
+- رقم المخطط `PRAGMA user_version`؛ المخطط الحالي = **5** منذ المرحلة 3 (`Store.SchemaVersion`؛ كان 4). ملف بلا رقم (كل ملفات 1.4.2) يُعرف من بنيته: بلا `fg_iid` = 1، بلا أعمدة الحساسات = 2، مع الفهرس `iproc_iid_ts` = 3، بلا أعمدة البطارية = 4، وإلا 5. خطوة v4←v5 إضافة فقط: `ALTER TABLE sys ADD COLUMN` للأعمدة الثلاثة (لأن `CREATE TABLE IF NOT EXISTS` لا يضيف أعمدة إلى جدول موجود). **أثرها: ملف 1.4.2 المكتمل (وملف v4) صار يحتاج تغييراً، فتُؤخذ له نسخة احتياطية كاملة** (نحو 160 MB على بيانات خط الأساس) بعد أن كان يُختم رقمه فقط. ملف v4 «قابل للتسجيل» بلا الأعمدة، فإن تعذّرت النسخة تُؤجَّل الترقية ويستمر التسجيل (القسم 6.1).
 - `Store.Inspect` يقرأ الحالة بلا تغيير: فارغ؟ الرقم؟ مكتمل؟ **يمكن التسجيل فيه كما هو؟** (كل الجداول والأعمدة موجودة؛ الفرق فهارس فقط).
 - ملف جديد: يُنشأ المخطط ويُختم الرقم. ملف 1.4.2 مكتمل (حالة المستخدم): **يُختم الرقم فقط، بلا نسخة** (لا تغيير في المخطط). ملف رقمه أعلى من 4 (إصدار أحدث): يُترك كما هو.
 - ملف يحتاج تغييراً: نسخة أولاً بـ `SqliteConnection.BackupDatabase` من الاتصال المفتوح (لقطة متسقة لملف WAL، لا تغلق شيئاً ولا تفرض checkpoint) إلى `history.backup.tmp`؛ ثم `journal_mode=DELETE` (ملف واحد مستقل بلا `-wal`) و`quick_check`؛ ثم إعادة التسمية إلى `history.backup-v<القديم>-<yyyyMMdd-HHmmss>.db`. نسخة ناقصة لا تحمل أبداً اسم نسخة احتياطية.
@@ -348,15 +350,23 @@ ResourceLens.exe --elevated-op <op> [<arg> ...]
 
 مخاطر معروفة (تُعرض في نص التأكيد): إيقاف عملية وهي تمسك قفلاً مشتركاً أو تُجيب عن نافذة قد يجمّد برامج أخرى؛ وإنهاء عملية بالإنهاء القسري لا يُبقي لها فرصة لحفظ عملها.
 
-## 14. التاريخ والتحليل (المرحلة 3) — تصميم
+## 14. التاريخ والتحليل (المرحلة 3) — مبني (1.5.0)
 
-وحدة جديدة `src/ModHistory.cs` (المعرّف `history`) وواجهة `ui/history.js` و`ui/history.css` وصفحة جديدة «التقويم».
+وحدة `src/ModHistory.cs` (‏`IFeature`، المعرّف `history`، بادئة الدوال `history.`، جداول `history_*` في `features.db`) ومعها `src/HistoryRecent.cs` و`src/HistoryCalendar.cs` و`src/HistoryWatch.cs` و`src/Thresholds.cs` و`src/Battery.cs`؛ والواجهة `ui/history.js` و`ui/history.css` و`ui/thresholds.js`؛ والفحوص `src/SelfTestHistory.cs` و`src/AppCheckHistory.cs`. بلا تبعيات جديدة، بلا رفع، بلا شبكة. كل دالة جديدة تفحص معاملاتها في C# وترجع `{ok:false, error:"invalid", detail:<المعامل>}` لأي نوع أو مدى خاطئ (عدد بكسر، نص مكان عدد، سالب، خارج الحد).
 
-- **عينة كل ثانية، 10 دقائق، في الذاكرة**: حلقة دائرية من 600 عنصر لمقاييس النظام (المعالج، الذاكرة، القرص، الشبكة، كرت الشاشة، وآخر قراءة حساسات إن كانت حديثة). تعمل على مؤقت خاص. **تحتاج استعلام PDH خاصاً بها**: معدلات PDH تُحسب بين جمعَين متتاليين، فلو جُمع استعلام المسجِّل كل ثانية لتغيّر أساس عينة الخمس ثوانٍ (ولهذا لـ `PerfMonitor` استعلامه الخاص). لا مسح للعمليات كل ثانية: كلفته المقاسة نحو 3.6 ms لكل مسح مقابل نحو 0.3 ms لبقية المكوّنات (خط الأساس في `PROGRESS.md`)؛ لكل عملية: س10. الدالة: `history.recent`.
-- **التقويم والخريطة الحرارية**: `history.calendar {days:30, metric}` يجمع من `sys` لكل يوم (ولكل ساعة داخل اليوم) المتوسط والذروة، ويضم الأحداث من `events` و`network_events` و`rules_events`. الرسم بمكوّني `calendar` و`heatmap` الموجودين في `ui/vendor/echarts.min.js` (تحققت من وجود النصين في الملف)، فلا تبعية جديدة.
-- **مراقبة برنامج محدد**: جدولان في `features.db`: `history_watch(id, name, since, cap_bytes)` و`history_watch_data(ts, wid, cnt, cpu, mem, io_r, io_w, net_rx, net_tx, gpu; PK(wid, ts) WITHOUT ROWID)`. تُملأ من `OnSample`. مستقلة عن `RetentionDays`. عند تجاوز الحد يُدمج الأقدم إلى دقيقة ثم يُحذف الأقدم. القيم: س11.
-- **البطارية**: `GetSystemPowerStatus` مع كل عينة مخزَّنة. أعمدة جديدة في `sys`: `batt_pct INTEGER`، `batt_ac INTEGER` (ومعدل الشحن إن تبيّن أنه متاح ومفيد). يستلزم: النسخة الاحتياطية (القسم 11)، ورفع `user_version`، **وإضافة الأعمدة إلى `Store.Insert` وإلى قوائم `Rollup` الثلاث** (القسم 6.1)، وإلى `Queries.SystemSeries` والتصدير.
-- **العتبات الملونة**: منطق عرض فقط في ملف جديد `ui/thresholds.js` يُستدعى من بطاقات KPI والجداول. لا تغيير في التخزين. القيم: س12.
+| الدالة | العمل | المعاملات المقبولة |
+|---|---|---|
+| `history.recent {since?}` | عينات الحلقة الأحدث من `since` كأعمدة `{t, cpu, mem, memPct, gpu, diskR, diskW, netRx, netTx, cpuTemp, gpuTemp}` مع `running` و`capacity` و`bytes` | `since` عدد صحيح ≥ 0 |
+| `history.setRecent {on}` | تشغيل الحلقة أو إيقافها (يُحفظ في `history.json`؛ الإيقاف يفرّغها) | قيمة منطقية |
+| `history.calendar {days?, metric?}` | لكل يوم محلي: المتوسط (موزوناً بـ `dt`) والذروة والمدة المسجّلة، و24 قيمة ساعية، وعدد الأحداث (`alerts` من `events`، `network`، `rules`)، و`queryMs` | `days` 1–60 (افتراضي 30)؛ `metric` ∈ `cpu mem gpu temp disk net` |
+| `history.thresholds` | جدول العتبات (القسم أدناه) | — |
+| `history.watchList` / `watchAdd {name}` / `watchSet {id, active}` / `watchDelete {id}` / `watchSeries {id, from?, to?, points?}` | قائمة البرامج المراقَبة والحجم المستخدم؛ إضافة (حتى 10، وإلا `full`)؛ إيقاف/استئناف؛ حذف مع بياناته؛ سلسلة مجمّعة إلى `points` دلواً | `name` اسم ملف 1–128 حرفاً بلا `\ / : * ? " < > |` ولا محارف تحكم ولا `.`/`..`؛ `id` صحيح ≥ 1؛ `active` منطقية؛ `points` 10–3000 |
+
+- **عينة كل ثانية، 10 دقائق، في الذاكرة فقط** (`RecentRing` و`RecentSampler`): مصفوفات ثابتة تُحجز مرة واحدة: 600 خانة × (وقت + 10 مقاييس) = **52,800 بايت** حمولة (51.6 KB؛ الحجز الفعلي عند الإنشاء 52.2 KB مقاساً في `--selftest`)، والإضافة لا تحجز شيئاً (0 بايت مقاساً لـ 1000 إضافة). مؤقت `System.Threading.Timer` كل ثانية مع حارس `Interlocked` (دورة بطيئة لا تتراكم). المصادر: `GetSystemTimes`، `GlobalMemoryStatusEx`، **استعلام `PdhCounters` خاص بها** (القرص، محركات GPU، الشبكة؛ لأن معدلات PDH تُحسب بين جمعَين، فلا يُمس استعلام المسجِّل)، والحرارة من `SensorHub.Peek` الجديدة التي **لا توقظ** قارئ الحساسات: تأخذ آخر قراءة أخذها المسجِّل أو صفحة «الأداء»، فلا عمل حساسات إضافي كل ثانية (ولهذا الحرارة في هذا العرض تتغير بخطوات فاصل التسجيل إلا إن كانت صفحة «الأداء» مفتوحة). تتبع إعدادات `Track*` (المقياس المطفأ لا يُقرأ؛ استعلام PDH يُعاد بناؤه حين تتغير). لا مسح للعمليات (س10: النظام فقط). **تستمر أثناء إيقاف التسجيل مؤقتاً**: لا تكتب شيئاً على القرص، وهي من طبيعة صفحة «الأداء» الحية التي تستمر كذلك؛ تشغيلها وإيقافها من تبويبها. كلفة الدورة في `--bench` و`--selftest`: الأرقام في `PROGRESS.md` (المرحلة 3).
+- **التقويم** (`HistoryCalendar.Build`): استعلام واحد على `sys` يجمع في دلاء 15 دقيقة بتوقيت UTC (كل فروق التوقيت مضاعفات 15 دقيقة) ثم يوزّعها C# على اليوم والساعة المحليين عبر `TimeZoneInfo`، فأيام التوقيت الصيفي صحيحة. الذروة من أعمدة `*_max`؛ القرص والشبكة بايت/ثانية. حدود كل يوم (`from`/`to`) منتصف الليل المحلي، وتستعملها الصفحة لفتح اليوم في «نظرة عامة».
+- **مراقبة برنامج طويلة المدى** (`HistoryWatch`): `history_watch(id, name UNIQUE COLLATE NOCASE, since, active)` و`history_watch_data(wid, ts, dt, cnt, cpu, mem, io_r, io_w, net_rx, net_tx, gpu; PK(wid, ts)) WITHOUT ROWID` و`history_meta(key, value)` (‏`merged_to`). في `OnSample` تُجمع عمليات كل اسم مراقَب (مجموع المعالج والذاكرة والقرص والشبكة، وأعلى GPU) صفاً واحداً لكل عينة، **فقط إن كان `s.Recording`** وكان البرنامج يعمل؛ لذلك أضيفت إلى `FeatureProc` الحقول الاختيارية `IoR` و`IoW` و`Gpu`. الجداول تُنشأ عند أول إضافة فقط (لا عمل في `features.db` لمن لا يراقب شيئاً). **الحد 50 MB لكل البرامج معاً** في `OnMaintain` الساعي، ولا تُطبَّق عليها `RetentionDays`: إن زاد الحجم دُمجت الصفوف الأقدم ذات الدقة الكاملة إلى صف لكل دقيقة، يوماً بعد يوم من الأقدم، مع إبقاء آخر ساعة كاملة الدقة، وقياس الحجم بعد كل يوم؛ وإن بقي زائداً حُذفت الصفوف الأقدم (لكل البرامج معاً) حتى 95% من الحد على ثلاث جولات بحد أقصى، مع إبقاء أحدث عينة دائماً. الدمج يحفظ المجاميع (القرص والشبكة) والمتوسط الموزون بالزمن (مختبر). الحجم من `dbstat` إن توفر، وإلا (وهي حالة حزمة SQLite المستعملة: `dbstat` غير مبني فيها) **عدد الصفوف × 64 بايت**؛ وفي `--selftest` تأخذ الصفوف من صفحات الملف نحو 40 بايت للصف، فالتقدير أعلى من الحقيقة والحد الفعلي على القرص أقل من 50 MB. مسح السجل (`Store.Cleared`) يمسح بياناتها ويُبقي القائمة.
+- **البطارية** (`Battery.Read`): `GetSystemPowerStatus` و`CallNtPowerInformation(SystemBatteryState)` — واجهتان موثقتان تقرآن حالة مدير الطاقة المخبّأة، بلا IOCTL للبطارية (هل تلمس الـ EC: «غير مُتحقَّق»). `null` على جهاز بلا بطارية (`BatteryFlag` 128 أو 255) فلا يُخزَّن شيء. القيم: النسبة، الحالة (0 على البطارية، 1 موصول، 2 يشحن)، والقدرة بالـ mW (موجبة للشحن؛ `null` إن كانت مجهولة أو السعة نسبية). تُقرأ مع كل عينة وتُعرض في اللقطة الحية (`LiveSnapshot.Battery`) وتُخزَّن في `sys` (القسم 6.1).
+- **العتبات الملونة** (`src/Thresholds.cs`): التعريف الوحيد. الأحمر = عتبة التنبيه من الإعدادات (المعالج 95، الذاكرة 90، الحرارة 90°م افتراضياً)، والأصفر دونها بهامش ثابت: المعالج 15 (← 80)، الذاكرة 10 (← 80)، الحرارة 15 (← 75°م)؛ كرت الشاشة يتبع المعالج. الشاشة العائمة (`OverlayWindow.TempColor`) والصفحة (عبر `history.thresholds` ← `ui/thresholds.js`) تستعملانه؛ الموضعان القديمان (الحرارة 70/85 في `app.js` و`OverlayWindow`، وذروة المعالج 40/80 في جدول «العمليات») صارا يستدعيانه.
 
 ## 15. الخلفية والواجهة (المرحلة 4) — تصميم
 
@@ -425,7 +435,7 @@ ResourceLens.exe --elevated-op <op> [<arg> ...]
 |---|---|---|
 | 1 (مبني) | `src/ElevatedHelper.cs`، `src/ElevatedClient.cs`، `src/ServiceControl.cs`، `src/StoreBackup.cs`، `src/RecordingPause.cs`، `src/StartupTrace.cs`، `src/SelfTestSafety.cs`، `ui/safety.js`، `ui/safety.css` | `Program.cs`، `MainForm.cs`، `Api.cs`، `Store.cs`، `Sensors.cs`، `SensorHub.cs`، `Collector.cs`، `Features.cs`، `ModNet.cs`، `ModRules.cs`، `ModCounters.cs`، `AppSettings.cs`، `Native.cs`، `IconUtil.cs`، `TrayApp.cs`، `TaskManager.cs`، `Autostart.cs`، `SelfTest.cs`، `AppCheck.cs`، `ui/app.js`، `ui/i18n.js`، `ui/i18n-v3.js`، `ui/index.html` |
 | 2 (مبني) | `src/ModProc.cs`، `src/ModProcNative.cs`، `src/ModProcPolicy.cs`، `src/ModProcSuspend.cs`، `src/ModProcWindows.cs`، `src/SelfTestProc.cs`، `src/AppCheckProc.cs`، `src/AppCheckProcUi.cs`، `ui/proc.js`، `ui/proc.css` | `MainForm.cs` (`pickWindow`، `pickFile`)، `Collector.cs` (`LiveInstance.Started`)، `TaskManager.cs` (`IsCriticalName`)، `ui/index.html`، `SelfTest.cs`، `AppCheck.cs` — **`ui/app.js` لم يُعدَّل** |
-| 3 | `src/ModHistory.cs`، `ui/history.js`، `ui/history.css`، `ui/thresholds.js` | `Store.cs` (أعمدة، Insert، Rollup)، `Collector.cs`، `Queries.cs`، `Exporter.cs`، `Native.cs`، `ui/app.js`، `ui/index.html`، `AppCheck.cs` |
+| 3 (مبني) | `src/ModHistory.cs`، `src/HistoryRecent.cs`، `src/HistoryCalendar.cs`، `src/HistoryWatch.cs`، `src/Thresholds.cs`، `src/Battery.cs`، `src/SelfTestHistory.cs`، `src/AppCheckHistory.cs`، `ui/history.js`، `ui/history.css`، `ui/thresholds.js` | `Store.cs` (أعمدة، Insert، Rollup)، `StoreBackup.cs` (المخطط 5)، `Collector.cs` (البطارية، `FeatureProc`)، `Features.cs` (`FeatureProc`)، `SensorHub.cs` (`Peek`)، `Queries.cs`، `Exporter.cs`، `OverlayWindow.cs` (`TempColor`)، `ui/app.js` (سطران)، `ui/index.html`، `AppCheck.cs`، `SelfTest.cs`، `SelfTestSafety.cs` — **`Native.cs` و`Api.cs` و`AppSettings.cs` و`TrayApp.cs` و`ui/i18n*.js` لم تُعدَّل** |
 | 4 | `src/TrayIcon.cs`، `src/TrayCard.cs`، `src/WidgetWindow.cs`، `src/TaskbarWindow.cs` (اختياري)، `ui/export.js` | `TrayApp.cs`، `HotkeyWindow.cs`، `MainForm.cs`، `AppSettings.cs`، `ui/app.js`، `ui/index.html` |
 | 5 | `src/ModSys.cs`، `ui/startup.js`، `ui/services.js` | `ElevatedHelper.cs`، `ModNet.cs`، `ModNetFirewall.cs`، `TaskManager.cs`، `ui/app.js` (حذف الصفحتين المنقولتين)، `ui/network.js`، `ui/index.html`، `AppCheck.cs` |
 | 6 | `src/ModDisk.cs`، `src/ModDiskNative.cs`، `ui/disk.js`، `ui/disk.css` | `ElevatedHelper.cs`، `ui/index.html`، `AppCheck.cs`، `SelfTest.cs` |
