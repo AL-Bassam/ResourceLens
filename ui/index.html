@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="counters.css">
 <link rel="stylesheet" href="safety.css">
 <link rel="stylesheet" href="proc.css">
+<link rel="stylesheet" href="bg.css">
 </head>
 <body>
 <div class="app">
@@ -59,6 +60,7 @@
           <button data-range="30d" data-i18n="range.30d"></button>
           <button data-range="custom" data-i18n="range.custom"></button>
         </div>
+        <button class="icon-btn hidden" id="btnCsv"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="csvLabel">CSV</span></button>
         <button class="icon-btn" id="btnLang"><span id="langLabel">EN</span></button>
         <button class="icon-btn" id="btnTheme"><svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>
       </div>
@@ -196,5 +198,7 @@
 <script src="rules.js"></script>
 <script src="counters.js"></script>
 <script src="proc.js"></script>
+<script src="bg.js"></script>
+<script src="export.js"></script>
 </body>
 </html>

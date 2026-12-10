@@ -1,0 +1,8 @@
+/* Settings card for the tray icon, the desktop widget and the show-window shortcut (bg.js), and the CSV button (export.js). */
+.bg-block { flex-direction: column; align-items: stretch; gap: 8px; }
+.bg-block.off { opacity: .5; }
+.bg-hk { display: flex; gap: 8px; align-items: center; }
+.bg-hk-input { flex: 1; max-width: 280px; cursor: pointer; text-align: start; font-variant-numeric: tabular-nums; }
+.bg-hk-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
+#btnCsv { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; width: auto; font-size: 12px; font-weight: 600; letter-spacing: .02em; }
+#btnCsv svg { width: 15px; height: 15px; }
