@@ -112,8 +112,35 @@ internal static class Installer
         progress(100, Strings.Done);
     }
 
-    public static void Launch(string dir) =>
-        Process.Start(new ProcessStartInfo(Path.Combine(dir, ExeName)) { UseShellExecute = true, WorkingDirectory = dir });
+    /// <summary>Starts the installed app at the user's normal level. The setup itself asks for nothing (asInvoker), but
+    /// started from an elevated window it is elevated, and a plain start would hand that to the app: it would then run as
+    /// administrator by accident (and other programs could not send it input). An elevated setup asks the desktop shell
+    /// (explorer.exe, which runs at the user's level) to start it instead; with no shell it starts it directly.</summary>
+    public static void Launch(string dir)
+    {
+        string exe = Path.Combine(dir, ExeName);
+        if (IsElevated() && Process.GetProcessesByName("explorer").Length > 0)
+        {
+            try
+            {
+                using (Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"\"{exe}\"")
+                    { UseShellExecute = false })) { }
+                return;
+            }
+            catch (Win32Exception) { } // no shell to ask: start it directly below
+        }
+        Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = dir });
+    }
+
+    static bool IsElevated()
+    {
+        try
+        {
+            using (var id = System.Security.Principal.WindowsIdentity.GetCurrent())
+                return new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        }
+        catch { return false; }
+    }
 
     // ---------------------------------------------------------------- close a running copy
 
