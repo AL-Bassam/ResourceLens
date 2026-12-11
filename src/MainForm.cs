@@ -49,12 +49,18 @@ internal sealed class MainForm : Form
         // Minimized: stop rendering entirely (no GPU/CPU spent on the dashboard while gaming).
         Resize += (_, _) =>
         {
+            ReportPresence();
             if (_web.CoreWebView2 is null) return;
             bool visible = WindowState != FormWindowState.Minimized;
             if (_web.Visible != visible) _web.Visible = visible;
         };
         Load += async (_, _) => await InitAsync();
+        // The 1-second history buffer runs while the window is on screen (phase 3, s24).
+        Shown += (_, _) => ReportPresence();
+        VisibleChanged += (_, _) => ReportPresence();
     }
+
+    void ReportPresence() => MainWindowPresence.Set(!IsDisposed && Visible && WindowState != FormWindowState.Minimized);
 
     async Task InitAsync()
     {
@@ -342,6 +348,7 @@ internal sealed class MainForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         _ready = false;
+        MainWindowPresence.Set(false);
         _picker?.Dispose();
         _web.Dispose();
         base.OnFormClosed(e);
