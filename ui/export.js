@@ -30,14 +30,50 @@
   const clean = (s) => String(s ?? '').replace(/[‎‏؜‪-‮⁦-⁩]/g, '').replace(/\s*\n\s*/g, ' — ').replace(/[ \t]+/g, ' ').trim();
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
+  /** Parts of a cell that are controls or decoration, not its value: buttons ("Details"), the expand caret, the
+      instance-count badge, icon letters, form controls. */
+  const NOT_VALUE = 'button, input, select, textarea, img, svg, .caret, .cnt, .ph, .switch, .mini-btn, [data-csv-skip]';
+  /** The text of a cell as shown, without its controls. The copy is laid out off-screen so innerText keeps the line
+      breaks between the name and its sub-line (a detached copy would run them together). */
+  function cellText(cell, stage) {
+    if (!cell.querySelector(NOT_VALUE)) return clean(cell.innerText);
+    // Same table, row and cell classes around the copy, so the page's styles (block sub-lines) apply to it too.
+    const table = cell.closest('table');
+    const row = cell.parentElement;
+    const tbl = document.createElement('table');
+    tbl.className = table?.className || '';
+    const section = document.createElement(row?.parentElement?.tagName === 'THEAD' ? 'thead' : 'tbody');
+    const tr = document.createElement('tr');
+    tr.className = row?.className || '';
+    const copy = cell.cloneNode(true);
+    copy.removeAttribute('id');
+    copy.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
+    copy.querySelectorAll(NOT_VALUE).forEach((el) => el.remove());
+    tr.appendChild(copy);
+    section.appendChild(tr);
+    tbl.appendChild(section);
+    stage.replaceChildren(tbl);
+    return clean(copy.innerText);
+  }
+
   /** The visible table with the most rows on the page, as { header, rows }. Columns with no heading and no text (checkboxes, buttons) are dropped. */
   function scrapeTable(page) {
     const tables = $$(`#page-${page} table`).filter((tb) => tb.tBodies.length && tb.querySelector('tbody tr'));
     if (!tables.length) return null;
     const tb = tables.reduce((a, b) => (b.querySelectorAll('tbody tr').length > a.querySelectorAll('tbody tr').length ? b : a));
-    const heads = [...tb.querySelectorAll('thead tr:last-child th')].map((th) => clean(th.innerText));
+    const stage = document.createElement('div');
+    stage.setAttribute('aria-hidden', 'true');
+    stage.style.cssText = 'position:fixed;left:-100000px;top:0;width:2000px;opacity:0;pointer-events:none'; // not visibility:hidden: innerText skips hidden text
+    stage.dir = document.documentElement.dir;
+    document.body.appendChild(stage);
+    try {
+      return scrapeInto(tb, stage);
+    } finally { stage.remove(); }
+  }
+  function scrapeInto(tb, stage) {
+    const heads = [...tb.querySelectorAll('thead tr:last-child th')].map((th) => cellText(th, stage));
     const body = [...tb.querySelectorAll('tbody tr')].filter((tr) => !tr.classList.contains('hidden') && tr.cells.length);
-    const grid = body.map((tr) => [...tr.cells].map((td) => clean(td.innerText)));
+    const grid = body.map((tr) => [...tr.cells].map((td) => cellText(td, stage)));
     const width = Math.max(heads.length, ...grid.map((r) => r.length));
     const keep = [];
     for (let i = 0; i < width; i++) if (heads[i] || grid.some((r) => r[i])) keep.push(i);

@@ -188,6 +188,16 @@ internal static class AppCheck
                 if (Shots || page is "overview" or "perf" or "settings")
                 {
                     await Picture(core, Path.Combine(dir, $"check-{page}.png"), sb);
+                    if (page == "settings")
+                    {
+                        // second picture: re-rendered once (as a click on a switch does) and scrolled to the alerts card,
+                        // where the multi-column layout used to paint switches away from their rows
+                        await core.ExecuteScriptAsync("(() => { renderSettings(); const c = document.querySelector('.content'), k = document.querySelector('#settings [data-k=\"alertsEnabled\"]')?.closest('.card');" +
+                            " if (k) c.scrollTop += k.getBoundingClientRect().top - c.getBoundingClientRect().top - 120; })()");
+                        await Task.Delay(1500);
+                        await Picture(core, Path.Combine(dir, "check-settings-alerts.png"), sb);
+                        await core.ExecuteScriptAsync("document.querySelector('.content').scrollTop = 0");
+                    }
                     if (Shots && page == "overview")
                     {
                         // second picture of the overview: scrolled down to the history charts

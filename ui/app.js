@@ -2075,7 +2075,47 @@ function renderSettings() {
   $('#bAdmin')?.addEventListener('click', () => call('restartAsAdmin'));
   $('#bExit').addEventListener('click', () => call('exitApp'));
   for (const bind of SETTINGS_BINDERS) try { bind(host, d); } catch (e) { console.error(e); }
+  layoutSettings(host);
 }
+/* The settings cards in two balanced columns, in page order: the first column takes cards from the top until it holds
+   about half the height, the second takes the rest. A card that spans both (.vis-card) and the save bar stay outside
+   the columns and split the page into sections, each balanced on its own. One column on a narrow window.
+   Real column elements instead of CSS multi-column (see .settings in app.css). Safe to call again (resize). */
+const SETTINGS_TWO_COLS = 854; // the old "columns: 2 420px" with its 14px gap
+function layoutSettings(host = $('#settings')) {
+  if (!host || !host.offsetParent) return; // hidden: laid out when the page is shown
+  for (const col of $$(':scope > .set-col', host)) col.replaceWith(...col.children);
+  const two = host.clientWidth >= SETTINGS_TWO_COLS && !matchMedia('(max-width: 980px)').matches;
+  const flows = [];
+  let run = null;
+  for (const el of [...host.children]) {
+    const flowing = el.classList.contains('card') && !el.classList.contains('vis-card');
+    if (!flowing) { run = null; continue; }
+    if (!run) flows.push(run = []);
+    run.push(el);
+  }
+  const newCol = () => Object.assign(document.createElement('div'), { className: 'set-col' });
+  for (const cards of flows) {
+    const first = newCol();
+    cards[0].before(first);
+    const second = two && cards.length > 1 ? newCol() : null;
+    if (second) first.after(second); // before measuring: the empty second column keeps the first at half width
+    first.append(...cards);
+    if (!second) continue;
+    const gap = 14;
+    const hs = cards.map((c) => c.offsetHeight);
+    const half = (hs.reduce((a, b) => a + b, 0) + gap * (cards.length - 1)) / 2;
+    let acc = hs[0];
+    let split = 1;
+    while (split < cards.length - 1 && Math.abs(acc + gap + hs[split] - half) < Math.abs(acc - half)) acc += gap + hs[split++];
+    second.append(...cards.slice(split));
+  }
+}
+let settingsResizeTimer = 0;
+window.addEventListener('resize', () => {
+  clearTimeout(settingsResizeTimer);
+  settingsResizeTimer = setTimeout(() => { if (state.page === 'settings') layoutSettings(); }, 120);
+});
 // Resolves the export period at click time; "all" re-reads the oldest stored sample, which retention may have moved.
 async function exportRangeNow() {
   if (state.exportRange.kind === 'all') state.init.ranges = await call('ranges');

@@ -34,6 +34,7 @@ Tray and desktop
 - A small desktop widget (off by default), movable, with optional click-through and opacity.
 - A global shortcut to show the window (none by default).
 - Every page can be exported to CSV (UTF-8 for Excel, protected against formula injection).
+- Settings: the two columns are laid out by the page itself, so every switch stays beside its label after the page redraws.
 
 ## 1.4.2
 

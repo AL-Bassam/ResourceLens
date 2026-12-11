@@ -134,6 +134,19 @@ internal static class AppCheckBg
                 sb.AppendLine(ok ? $"check ui csv {page}: ok {r}" : $"check ui csv {page}: FAIL {r} button={button}");
             }
 
+            // the process column holds the name and its sub-line, not the row's controls ("Details", caret, count badge)
+            await core.ExecuteScriptAsync("showPage('processes')");
+            await Task.Delay(2500);
+            await Js("window.__csv = ''; void CSV_EXPORTERS.processes().then((r) => { window.__csv = JSON.stringify({ first: (r?.rows || []).map((x) => x[0]), details: t('live.details') }); })");
+            await Task.Delay(1200);
+            await Step("csv processes: name column without the row's buttons", "window.__csv", r =>
+            {
+                var j = JsonDocument.Parse(r).RootElement;
+                string details = j.GetProperty("details").GetString()!;
+                var first = j.GetProperty("first").EnumerateArray().Select(x => x.GetString() ?? "").ToList();
+                return first.Count > 0 && first.All(s => s.Length > 0 && !s.Contains(details) && !s.StartsWith("›") && !s.StartsWith("—"));
+            });
+
             // refused before any dialog: not a table
             await Js("window.__bad = ''; void Promise.all([" +
                 "call('exportPageCsv', { name: '../x', header: ['a'], rows: [] })," +
@@ -149,6 +162,14 @@ internal static class AppCheckBg
             // the Settings card and the shortcut field
             await core.ExecuteScriptAsync("showPage('settings')");
             await Task.Delay(1800);
+            // every switch sits on its own row (the multi-column page used to paint some a row or two below their label)
+            await Step("settings: every switch inside its row", "JSON.stringify((() => { const out = []; let n = 0;" +
+                " for (const row of document.querySelectorAll('#settings .set-row')) { const s = row.querySelector(':scope > .switch'); if (!s) continue; n++;" +
+                " const a = row.getBoundingClientRect(), b = s.getBoundingClientRect(), mid = (b.top + b.bottom) / 2;" +
+                " if (!(mid > a.top && mid < a.bottom)) out.push(row.querySelector('b')?.textContent); }" +
+                " return { n, off: out, cols: document.querySelectorAll('#settings > .set-col').length, wide: document.querySelector('#settings').clientWidth }; })())",
+                r => { var j = JsonDocument.Parse(r).RootElement; return j.GetProperty("n").GetInt32() >= 10 && j.GetProperty("off").GetArrayLength() == 0
+                    && j.GetProperty("cols").GetInt32() >= (j.GetProperty("wide").GetInt32() >= 854 ? 2 : 1); });
             await Step("settings card is there", "JSON.stringify({ card: !!document.querySelector('#bgCard'), field: !!document.querySelector('#bgHotkey'), items: document.querySelectorAll('#bgCard input[data-wgi]').length })",
                 r => { var j = JsonDocument.Parse(r).RootElement; return j.GetProperty("card").GetBoolean() && j.GetProperty("field").GetBoolean() && j.GetProperty("items").GetInt32() == 12; });
             await Step("no shortcut is set at first", "document.querySelector('#bgHkNote').textContent", r => r.Length > 0 && !r.Contains("undefined"));

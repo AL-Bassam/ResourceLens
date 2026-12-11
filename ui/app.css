@@ -287,9 +287,13 @@ td.r, th.r { text-align: end; }
 .leak-row:last-child { border-bottom: 0; }
 
 /* ---------- Settings ---------- */
-/* Two balanced columns (each card keeps its own height, no gaps under short cards); full-width cards span both. */
-.settings { columns: 2 420px; column-gap: 14px; }
-.settings > .card { break-inside: avoid; margin: 0 0 14px; display: block; width: 100%; }
+/* Two balanced columns (each card keeps its own height, no gaps under short cards); full-width cards span both.
+   The columns are real elements filled by layoutSettings() in app.js, not CSS multi-column: in WebView2 a
+   multi-column page painted some switches one or two rows away from their labels after the page re-rendered. */
+.settings { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; }
+.settings > .card, .settings > .save-bar { flex: 1 1 100%; min-width: 0; margin: 0; }
+.settings > .set-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.settings > .set-col > .card { margin: 0; }
 .set-card h3 { margin: 0 0 4px; font-size: 15px; color: var(--text); }
 .set-card .desc { color: var(--muted); font-size: 12.5px; margin-bottom: 12px; }
 .set-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 11px 0; border-top: 1px solid var(--border); }
@@ -430,7 +434,7 @@ tr.expanded .caret { transform: rotate(90deg); }
 .btn[disabled] { opacity: .5; pointer-events: none; }
 
 /* ---------- v4: customize (show/hide) ---------- */
-.vis-card { column-span: all; }
+.vis-card { flex-basis: 100%; } /* spans both settings columns (layoutSettings leaves it outside them) */
 .vis-grid { columns: 250px; column-gap: 12px; }
 .vis-grid > .vis-page { break-inside: avoid; margin-bottom: 12px; }
 .vis-page { padding: 12px 14px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border); }
@@ -543,5 +547,4 @@ td.wrap { white-space: normal; max-width: 420px; font-size: 12px; color: var(--t
   .app { grid-template-columns: 72px 1fr; }
   .brand-text, .nav-item span, .side-foot { display: none; }
   .nav-item { justify-content: center; }
-  .settings { columns: 1; }
 }
