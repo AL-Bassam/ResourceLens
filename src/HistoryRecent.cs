@@ -77,6 +77,24 @@ internal sealed class RecentRing
 }
 
 /// <summary>
+/// Whether the main window is on screen (open and not minimised). MainForm reports it on the UI thread; the 1-second
+/// buffer runs only while it is true unless the user chose "always keep the last 10 minutes" (decision s24).
+/// </summary>
+internal static class MainWindowPresence
+{
+    static volatile bool _shown;
+    public static bool Shown => _shown;
+    public static event Action<bool>? Changed;
+
+    public static void Set(bool shown)
+    {
+        if (_shown == shown) return;
+        _shown = shown;
+        try { Changed?.Invoke(shown); } catch (Exception ex) { Log.Write("window presence", ex); }
+    }
+}
+
+/// <summary>
 /// The 1-second sampler behind <see cref="RecentRing"/>: system totals only (CPU, memory, GPU, disk, network and the
 /// temperatures the sensor reader already has), no per-process work. It keeps running while recording is paused —
 /// like the live Performance page, it only ever holds the last 10 minutes in memory — and it follows the Track*
@@ -97,6 +115,8 @@ internal sealed class RecentSampler : IDisposable
 
     public RecentRing Ring { get; } = new(Seconds);
     public bool Running { get; private set; }
+    /// <summary>When the buffer last started (Unix ms; 0 while stopped): the live view fills from here.</summary>
+    public long RunningSince { get; private set; }
 
     /// <summary>Total ticks and the time they took (the --bench figure and the CPU cost of the buffer).</summary>
     public long Ticks, TickTicks;
@@ -115,6 +135,7 @@ internal sealed class RecentSampler : IDisposable
         {
             if (_disposed || Running == on) return;
             Running = on;
+            RunningSince = on ? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() : 0;
             if (on) _timer.Change(1000, 1000);
             else
             {

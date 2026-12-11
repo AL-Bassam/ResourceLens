@@ -62,6 +62,9 @@ internal static class AppCheckHistory
             expect("history.setRecent off", call("history.setRecent", "{\"on\":false}"), "\"running\":false");
             expect("history.recent while off", call("history.recent", "{}"), "\"running\":false");
             expect("history.setRecent on", call("history.setRecent", "{\"on\":true}"), "\"running\":true");
+            expect("history.setRecent refuses an empty request", call("history.setRecent", "{}"), "\"error\":\"invalid\"");
+            expect("history.setRecent refuses a non-boolean always", call("history.setRecent", "{\"always\":1}"), "\"error\":\"invalid\"");
+            expect("history.recent reports the window rule", call("history.recent", "{}"), "\"always\":false");
 
             // ---- calendar
             foreach (var m in new[] { "cpu", "mem", "gpu", "temp", "disk", "net" })
@@ -182,12 +185,17 @@ internal static class AppCheckHistory
             await Task.Delay(3500);
             string live = await Js("JSON.stringify({page: state.page, badge: !!document.querySelector('#page-history .hs-badge'), charts: ['hs-l-cpu','hs-l-mem','hs-l-disk','hs-l-net','hs-l-temp'].filter(id => document.getElementById(id)?.hasAttribute('_echarts_instance_')).length, meta: document.querySelector('#hsLiveMeta')?.textContent || ''})");
             Report("overview's 'live 1 s' button opens the 1-second view", btn == "history" && live.Contains("\"badge\":true") && live.Contains("\"charts\":5"), btn + " " + live);
+            // s24: with "always" off the view says it fills from when the window was opened
+            string label = await Js("(() => { const p = t('hs.live.sinceOpen', { t: '\\u0001' }).split('\\u0001')[0]; return String(document.querySelector('#hsLiveMeta').textContent.startsWith(p)); })()");
+            Report("1-second view labelled 'since the window was opened'", label == "true", label);
+            await Csv("live", "history-live", true);
             if (AppCheck.Shots) await AppCheck.Picture(core, Path.Combine(dir, "check-history-live.png"), sb);
 
             await core.ExecuteScriptAsync("document.querySelector('#hsTabs [data-v=calendar]').click()");
             await Task.Delay(3000);
             string cal = await Js("JSON.stringify({cal: !!echarts.getInstanceByDom(document.getElementById('hs-cal')), hours: !!echarts.getInstanceByDom(document.getElementById('hs-hours'))})");
             Report("calendar and hour grid drawn", cal.Contains("\"cal\":true") && cal.Contains("\"hours\":true"), cal);
+            await Csv("calendar", "history-calendar-cpu", true);
             if (AppCheck.Shots) await AppCheck.Picture(core, Path.Combine(dir, "check-history-calendar.png"), sb);
             // a click on the newest day (as ECharts reports it) opens that day on the overview
             string day = await Js("(() => { const c = echarts.getInstanceByDom(document.getElementById('hs-cal')); const d = c.getOption().calendar[0].range[1]; c.trigger('click', { value: [d, 1] }); return d; })()");
@@ -203,9 +211,88 @@ internal static class AppCheckHistory
             await Task.Delay(2500);
             string watch = await Js("JSON.stringify({input: !!document.querySelector('#hsWatchName'), meta: document.querySelector('#hsWatchMeta')?.textContent || ''})");
             Report("watch tab lists the watches and the space used", watch.Contains("\"input\":true") && watch.Contains("MB"), watch);
+            await Csv("watch", "history-watch-list", false); // the check's own watches are deleted by now: the list may be empty
             if (AppCheck.Shots) await AppCheck.Picture(core, Path.Combine(dir, "check-history-watch.png"), sb);
             await core.ExecuteScriptAsync("document.querySelector('#hsTabs [data-v=live]').click()");
+
+            await WindowRule(core, sb);
+
+            // the Settings row for "always keep the last 10 minutes": present, and off (the default)
+            await core.ExecuteScriptAsync("showPage('settings')");
+            await Task.Delay(2500);
+            string set = await Js("(() => { const i = document.querySelector('#hsAlways'); return i ? String(i.checked) : 'none'; })()");
+            Report("Settings has 'always keep the last 10 minutes', off by default", set == "false", set);
+            await core.ExecuteScriptAsync("showPage('overview')");
         }
         catch (Exception ex) { sb.AppendLine("check ui history: FAIL " + ex.Message); }
+
+        // The page's CSV exporter for the tab being shown (ui/export.js registry): the right name, a heading, rows that fit it.
+        async Task Csv(string tab, string name, bool mustHaveRows)
+        {
+            await Js("window.__hsCsv = ''; void CSV_EXPORTERS.history().then((r) => { window.__hsCsv = JSON.stringify(r ? { n: r.name, c: r.header.length, r: r.rows.length, w: Math.max(0, ...r.rows.map((x) => x.length)) } : null); }).catch((e) => { window.__hsCsv = 'error ' + e.message; })");
+            await Task.Delay(800);
+            string r = await Js("window.__hsCsv");
+            string button = await Js("String(!document.querySelector('#btnCsv').classList.contains('hidden'))");
+            bool ok = button == "true" && r.StartsWith('{');
+            if (ok)
+            {
+                var j = Parse(r);
+                ok = j.GetProperty("n").GetString() == name && j.GetProperty("c").GetInt32() >= 2 && j.GetProperty("w").GetInt32() <= j.GetProperty("c").GetInt32()
+                    && (!mustHaveRows || j.GetProperty("r").GetInt32() > 0);
+            }
+            Report($"csv history {tab}", ok, r + " button=" + button);
+        }
+    }
+
+    /// <summary>s24: the 1-second buffer stops when the window is minimised (unless "always" is on) and starts again,
+    /// empty, when it is restored. Minimises this check's own window for a few seconds.</summary>
+    static async Task WindowRule(CoreWebView2 core, StringBuilder sb)
+    {
+        var form = Application.OpenForms.OfType<MainForm>().FirstOrDefault();
+        if (form is null) { sb.AppendLine("check window rule: FAIL no main window"); return; }
+        // ExecuteScriptAsync does not wait for a promise: the answer is parked in a global and read back
+        async Task<JsonElement> Bridge(string method, string args)
+        {
+            await core.ExecuteScriptAsync($"window.__hsW = ''; void call('{method}', {args}).then((r) => {{ window.__hsW = JSON.stringify(r); }}).catch((e) => {{ window.__hsW = JSON.stringify({{ error: String(e) }}); }})");
+            for (int i = 0; i < 40; i++)
+            {
+                await Task.Delay(100);
+                string s = JsonSerializer.Deserialize<JsonElement>(await core.ExecuteScriptAsync("window.__hsW")).GetString() ?? "";
+                if (s.Length > 0) return Parse(s);
+            }
+            return Parse("{}");
+        }
+        Task<JsonElement> Recent() => Bridge("history.recent", "{ since: Date.now() }");
+        Task<JsonElement> SetAlways(bool on) => Bridge("history.setRecent", on ? "{ always: true }" : "{ always: false }");
+        try
+        {
+            var before = await Recent();
+            form.WindowState = FormWindowState.Minimized;
+            await Task.Delay(2500);
+            bool shownMin = MainWindowPresence.Shown;
+            var min = await Recent();
+            var alwaysOn = await SetAlways(true);
+            await Task.Delay(2500);
+            var minAlways = await Recent();
+            var alwaysOff = await SetAlways(false);
+            form.WindowState = FormWindowState.Normal;
+            form.Activate();
+            await Task.Delay(2500);
+            var back = await Recent();
+            bool ok = before.GetProperty("running").GetBoolean() && before.GetProperty("window").GetBoolean()
+                && !shownMin && !min.GetProperty("running").GetBoolean()
+                && alwaysOn.GetProperty("always").GetBoolean() && minAlways.GetProperty("running").GetBoolean()
+                && !alwaysOff.GetProperty("always").GetBoolean() && !alwaysOff.GetProperty("running").GetBoolean()
+                && back.GetProperty("running").GetBoolean() && back.GetProperty("startedAt").GetInt64() > before.GetProperty("startedAt").GetInt64();
+            sb.AppendLine(ok
+                ? "check window rule: ok (1-second buffer stops when the window is minimised, runs minimised with \"always\", starts again empty when restored)"
+                : $"check window rule: FAIL before={before} min={min} shown={shownMin} always={alwaysOn} minAlways={minAlways} off={alwaysOff} back={back}");
+        }
+        catch (Exception ex) { sb.AppendLine("check window rule: FAIL " + ex.Message); }
+        finally
+        {
+            if (form.WindowState == FormWindowState.Minimized) form.WindowState = FormWindowState.Normal;
+            try { await core.ExecuteScriptAsync("call('history.setRecent', { always: false })"); } catch { }
+        }
     }
 }

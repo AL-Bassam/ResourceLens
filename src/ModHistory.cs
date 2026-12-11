@@ -10,10 +10,15 @@ internal static class ModHistoryInit
     internal static void Init() => Features.Register(() => new HistoryFeature());
 }
 
-/// <summary>history.json: whether the 1-second buffer runs.</summary>
+/// <summary>history.json: whether the 1-second buffer may run, and whether it runs with the window closed too.</summary>
 internal sealed class HistoryConfig
 {
     public bool Recent { get; set; } = true;
+    /// <summary>"Always keep the last 10 minutes": off by default, so the buffer runs only while the window is shown (s24).</summary>
+    public bool Always { get; set; }
+
+    /// <summary>The s24 rule: the buffer runs when allowed and either the window is on screen or the user chose "always".</summary>
+    public static bool ShouldRun(bool recent, bool always, bool windowShown) => recent && (always || windowShown);
 }
 
 /// <summary>
@@ -38,7 +43,9 @@ internal sealed class HistoryFeature : IFeature
     {
         _host = host;
         _cfg = host.LoadConfig<HistoryConfig>(Id);
-        _recent = new RecentSampler(() => _host.Settings, _cfg.Recent);
+        _recent = new RecentSampler(() => _host.Settings, false);
+        MainWindowPresence.Changed += OnWindowPresence;
+        ApplyRecent();
         host.Store.Cleared += OnHistoryCleared;
         // Watches exist only once the user added one: no features.db work at all before that.
         if (File.Exists(FeatureDb.DbPath))
@@ -46,6 +53,17 @@ internal sealed class HistoryFeature : IFeature
     }
 
     public RecentSampler? Recent => _recent;
+
+    void OnWindowPresence(bool _) => ApplyRecent();
+
+    /// <summary>Starts or stops the 1-second buffer by the s24 rule. Stopping empties it, so after the window opens
+    /// again the live view fills from that moment.</summary>
+    void ApplyRecent()
+    {
+        bool run;
+        lock (_gate) run = HistoryConfig.ShouldRun(_cfg.Recent, _cfg.Always, MainWindowPresence.Shown);
+        _recent?.SetRunning(run);
+    }
 
     void EnsureSchema()
     {
@@ -104,7 +122,11 @@ internal sealed class HistoryFeature : IFeature
         catch (Exception ex) { Log.Write("history: clear", ex); }
     }
 
-    public void Dispose() => _recent?.Dispose();
+    public void Dispose()
+    {
+        MainWindowPresence.Changed -= OnWindowPresence;
+        _recent?.Dispose();
+    }
 
     // ---------------- API ----------------
 
@@ -152,23 +174,40 @@ internal sealed class HistoryFeature : IFeature
         var (ok, since) = Int(p, "since", 0, long.MaxValue);
         if (!ok) return Fail("invalid", "since");
         var rs = _recent;
+        bool enabled, always;
+        lock (_gate) { enabled = _cfg.Recent; always = _cfg.Always; }
+        bool window = MainWindowPresence.Shown;
         if (rs is null || !rs.Running)
-            return new { ok = true, running = false, interval = 1000, capacity = RecentSampler.Seconds, bytes = 0L, points = (object?)null };
-        return new { ok = true, running = true, interval = 1000, capacity = rs.Ring.Capacity, bytes = rs.Ring.PayloadBytes, points = rs.Ring.Read(since ?? 0) };
+            return new { ok = true, running = false, enabled, always, window, startedAt = 0L, interval = 1000, capacity = RecentSampler.Seconds, bytes = 0L, points = (object?)null };
+        return new { ok = true, running = true, enabled, always, window, startedAt = rs.RunningSince, interval = 1000, capacity = rs.Ring.Capacity, bytes = rs.Ring.PayloadBytes, points = rs.Ring.Read(since ?? 0) };
     }
 
+    /// <summary>history.setRecent {on?, always?}: at least one, each a boolean. Saved in history.json.</summary>
     object SetRecent(JsonElement p)
     {
-        if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty("on", out var v) || v.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-            return Fail("invalid", "on");
-        bool on = v.GetBoolean();
+        if (p.ValueKind != JsonValueKind.Object) return Fail("invalid", "on");
+        bool? Flag(string name, out bool bad)
+        {
+            bad = false;
+            if (!p.TryGetProperty(name, out var v)) return null;
+            if (v.ValueKind is JsonValueKind.True or JsonValueKind.False) return v.GetBoolean();
+            bad = true;
+            return null;
+        }
+        bool? on = Flag("on", out bool badOn), always = Flag("always", out bool badAlways);
+        if (badOn) return Fail("invalid", "on");
+        if (badAlways) return Fail("invalid", "always");
+        if (on is null && always is null) return Fail("invalid", "on");
         lock (_gate)
         {
-            _cfg.Recent = on;
+            if (on is { } o) _cfg.Recent = o;
+            if (always is { } a) _cfg.Always = a;
             try { _host.SaveConfig(Id, _cfg); } catch (Exception ex) { Log.Write("history: save config", ex); }
         }
-        _recent?.SetRunning(on);
-        return new { ok = true, running = _recent?.Running ?? false };
+        ApplyRecent();
+        bool en, al;
+        lock (_gate) { en = _cfg.Recent; al = _cfg.Always; }
+        return new { ok = true, running = _recent?.Running ?? false, enabled = en, always = al, window = MainWindowPresence.Shown };
     }
 
     object Calendar(JsonElement p)

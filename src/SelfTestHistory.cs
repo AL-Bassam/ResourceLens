@@ -45,9 +45,21 @@ internal static partial class SelfTest
                 var p = rs.Ring.Read(0);
                 c.That("sampler reads CPU and memory", ((double?[])p["cpu"]).Length > 0 && ((double?[])p["mem"]).Length > 0);
                 notes.Add($"1-second tick {rs.TickTicks * 1000.0 / Stopwatch.Frequency / Math.Max(1, rs.Ticks):0.00} ms");
+                long started = rs.RunningSince;
+                c.That("the buffer knows when it started", started > 0 && started <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), started.ToString());
                 rs.SetRunning(false);
-                c.That("turning it off empties the ring", rs.Ring.Count == 0 && !rs.Running);
+                c.That("turning it off empties the ring", rs.Ring.Count == 0 && !rs.Running && rs.RunningSince == 0);
+                Thread.Sleep(20);
+                rs.SetRunning(true);
+                c.That("started again, empty, from a later moment", rs.Ring.Count == 0 && rs.RunningSince > started);
+                rs.SetRunning(false);
             }
+            // ---- s24: the buffer runs while the window is shown, or always when the user chose so, and never when turned off
+            c.That("s24: window shown -> runs", HistoryConfig.ShouldRun(true, false, true));
+            c.That("s24: window closed -> stops", !HistoryConfig.ShouldRun(true, false, false));
+            c.That("s24: window closed, 'always' on -> runs", HistoryConfig.ShouldRun(true, true, false));
+            c.That("s24: turned off -> never runs", !HistoryConfig.ShouldRun(false, true, true) && !HistoryConfig.ShouldRun(false, false, true));
+            c.That("s24: 'always' is off by default", !new HistoryConfig().Always && new HistoryConfig().Recent);
 
             // ---- battery: the decision from made-up readings
             c.That("battery charging", Battery.From(1, 8, 55, true, true, true, 50_000, 27_500, 15_000) == new BatteryReading(55, 2, 15_000));

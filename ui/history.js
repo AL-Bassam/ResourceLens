@@ -14,7 +14,10 @@
     'hs.tab.live': 'مباشر · كل ثانية', 'hs.tab.calendar': 'التقويم', 'hs.tab.watch': 'برامج تحت المراقبة',
     'hs.battery': 'البطارية',
     'hs.live.badge': 'مباشر · 1 ث',
-    'hs.live.note': 'هذا العرض منفصل عن السجل المحفوظ: عيّنات كل ثانية تبقى في الذاكرة لآخر 10 دقائق ثم تُمحى، ولا يُكتب منها شيء على القرص. السجل المحفوظ يأخذ عيّنة كل {s}. يستمر هذا العرض أثناء إيقاف التسجيل مؤقتاً لأنه لا يحفظ شيئاً.',
+    'hs.live.note': 'هذا العرض منفصل عن السجل المحفوظ: عيّنات كل ثانية تبقى في الذاكرة لآخر 10 دقائق ثم تُمحى، ولا يُكتب منها شيء على القرص. السجل المحفوظ يأخذ عيّنة كل {s}. تُؤخذ عيّنات الثانية والنافذة مفتوحة فقط، فيبدأ العرض من لحظة فتحها (إلا إن فعّلت «احتفظ دائماً بآخر 10 دقائق» في الإعدادات). يستمر أثناء إيقاف التسجيل مؤقتاً لأنه لا يحفظ شيئاً.',
+    'hs.live.sinceOpen': 'منذ فتح النافذة ({t})', 'hs.live.always': 'محفوظة دائماً، حتى والنافذة مغلقة',
+    'hs.set.always': 'احتفظ دائماً بآخر 10 دقائق (عيّنة كل ثانية)',
+    'hs.set.alwaysHint': 'عادةً تُؤخذ عيّنات الثانية والنافذة مفتوحة فقط، فيبدأ عرض «مباشر · كل ثانية» من لحظة فتحها. مع هذا الخيار تبقى آخر 10 دقائق جاهزة دائماً، بكلفة نحو ربع بالمئة من نواة معالج واحدة في الخلفية. في الذاكرة فقط، ويُطبَّق فوراً.',
     'hs.live.mem': 'ذاكرة هذا العرض: {b}', 'hs.live.count': '{n} من {max} ثانية',
     'hs.live.off': 'عيّنات الثانية متوقفة — لا يُقرأ شيء كل ثانية.', 'hs.live.start': 'تشغيل عيّنات الثانية', 'hs.live.stop': 'إيقاف عيّنات الثانية',
     'hs.live.tempNote': 'الحرارة تُحدَّث بقدر ما يقرؤها البرنامج أصلاً (مع كل عيّنة محفوظة، أو كل ثانية حين تكون صفحة «الأداء» مفتوحة).',
@@ -48,7 +51,10 @@
     'hs.tab.live': 'Live · every second', 'hs.tab.calendar': 'Calendar', 'hs.tab.watch': 'Watched programs',
     'hs.battery': 'Battery',
     'hs.live.badge': 'Live · 1 s',
-    'hs.live.note': 'This view is separate from the recorded history: 1-second samples stay in memory for the last 10 minutes and are then dropped; nothing of them is written to disk. The recorded history takes a sample every {s}. This view keeps running while recording is paused, because it stores nothing.',
+    'hs.live.note': 'This view is separate from the recorded history: 1-second samples stay in memory for the last 10 minutes and are then dropped; nothing of them is written to disk. The recorded history takes a sample every {s}. 1-second samples are taken only while the window is open, so the view starts when you open it (unless "Always keep the last 10 minutes" is on in Settings). It keeps running while recording is paused, because it stores nothing.',
+    'hs.live.sinceOpen': 'since the window was opened ({t})', 'hs.live.always': 'kept at all times, even with the window closed',
+    'hs.set.always': 'Always keep the last 10 minutes (1-second samples)',
+    'hs.set.alwaysHint': 'Normally 1-second samples are taken only while the window is open, so "Live · 1 s" starts when you open it. With this option the last 10 minutes are always ready, at a cost of about a quarter of a percent of one CPU core in the background. Memory only; applies at once.',
     'hs.live.mem': 'Memory used by this view: {b}', 'hs.live.count': '{n} of {max} seconds',
     'hs.live.off': '1-second sampling is off — nothing is read every second.', 'hs.live.start': 'Turn on 1-second samples', 'hs.live.stop': 'Turn off 1-second samples',
     'hs.live.tempNote': 'Temperatures update as often as the app reads them anyway (with each recorded sample, or every second while the Performance page is open).',
@@ -119,6 +125,8 @@
     });
   }
 
+  let alwaysKnown = null; // "always keep the last 10 minutes" as the app last reported it (null: not asked yet)
+
   // baseOption puts the legend at the bottom without room for it; leave space as app.js does for its legend chart
   const withLegendRoom = (o, opt) => (opt.legend ? { ...o, grid: { ...o.grid, bottom: 30 } } : o);
 
@@ -128,9 +136,14 @@
     if (!r?.ok) return;
     if (!r.running) { S.rec = { running: false, t: [] }; renderRecent(); return; }
     const p = r.points;
-    if (!S.rec?.running || !since) S.rec = { running: true, t: [] };
+    alwaysKnown = !!r.always;
+    // a restart (window reopened, or turned off and on) emptied the buffer: start the view again from its first sample
+    if (!S.rec?.running || !since || S.rec.startedAt !== r.startedAt) {
+      if (since && S.rec?.startedAt !== r.startedAt) { S.rec = null; return refreshRecent(); }
+      S.rec = { running: true, t: [] };
+    }
     const rec = S.rec;
-    rec.bytes = r.bytes; rec.capacity = r.capacity;
+    rec.bytes = r.bytes; rec.capacity = r.capacity; rec.startedAt = r.startedAt; rec.always = r.always;
     const keys = Object.keys(p).filter((k) => k !== 't');
     for (const k of keys) rec[k] ||= [];
     for (let i = 0; i < p.t.length; i++) {
@@ -148,7 +161,7 @@
     if (!btn) return;
     btn.textContent = t(rec?.running ? 'hs.live.stop' : 'hs.live.start');
     $('#hsLiveMeta').textContent = rec?.running
-      ? `${t('hs.live.count', { n: rec.t.length, max: rec.capacity })} · ${t('hs.live.mem', { b: fmtBytes(rec.bytes) })}`
+      ? `${rec.always ? t('hs.live.always') : t('hs.live.sinceOpen', { t: fmtClock(rec.startedAt) })} · ${t('hs.live.count', { n: rec.t.length, max: rec.capacity })} · ${t('hs.live.mem', { b: fmtBytes(rec.bytes) })}`
       : t('hs.live.off');
     $('#hsLiveCharts').classList.toggle('hidden', !rec?.running);
     if (!rec?.running) return;
@@ -377,6 +390,7 @@
     if (!it) return;
     const r = await call('history.watchSeries', { id, points: 600 });
     if (!r?.ok || S.watchSel !== id) return;
+    S.watchSeries = { id, name: it.name, ...r };
     $('#hsWatchChartCard').classList.remove('hidden');
     $('#hsWatchTitle').textContent = t('hs.w.chart', { n: it.name });
     const empty = !r.t.length;
@@ -393,6 +407,76 @@
     draw('hs-w-io', { yFmt: (v) => fmtBytes(v), valFmt: fmtRate, bytes: byteAxis(r.io) }, [series(t('hs.w.io'), zip(r.t, r.io), C('--c-disk-r'))]);
     draw('hs-w-net', { yFmt: (v) => fmtBytes(v), valFmt: fmtRate, bytes: byteAxis(r.net) }, [series(t('hs.w.net'), zip(r.t, r.net), C('--c-net-rx'))]);
   }
+
+  /* ---------------- Settings: "always keep the last 10 minutes" (s24) ---------------- */
+  // history.json, not AppSettings: applies at once through history.setRecent, outside the Save bar.
+  settingsPart('data', () => {
+    if (alwaysKnown === null) {
+      alwaysKnown = false;
+      call('history.recent', { since: Date.now() }).then((r) => {
+        if (!r?.ok) return;
+        alwaysKnown = !!r.always;
+        const i = $('#hsAlways');
+        if (i) i.checked = alwaysKnown;
+      }).catch(() => {});
+    }
+    return row(t('hs.set.always'), t('hs.set.alwaysHint'),
+      `<label class="switch"><input type="checkbox" id="hsAlways" ${alwaysKnown ? 'checked' : ''}><i></i></label>`);
+  }, (host) => {
+    const i = $('#hsAlways', host);
+    if (!i) return;
+    i.addEventListener('change', async () => {
+      const want = i.checked;
+      const r = await call('history.setRecent', { always: want });
+      if (r?.ok) alwaysKnown = !!r.always;
+      else { i.checked = !want; toast(t('csv.err.failed'), 3000); }
+    });
+  });
+
+  /* ---------------- CSV export of the tab being shown (ui/export.js registry) ---------------- */
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const stampCsv = (ms) => {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+  };
+  const numCsv = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const LIVE_COLS = ['cpu', 'mem', 'memPct', 'gpu', 'diskR', 'diskW', 'netRx', 'netTx', 'cpuTemp', 'gpuTemp'];
+  async function historyExport() {
+    if (S.tab === 'live') {
+      // the 1-second series in memory, as the page holds it
+      const rec = S.rec;
+      if (!rec?.running) return { name: 'history-live', header: ['time', ...LIVE_COLS], rows: [] };
+      const cols = LIVE_COLS.filter((k) => Array.isArray(rec[k]) && rec[k].some((v) => v != null));
+      return { name: 'history-live', header: ['time', ...cols], rows: rec.t.map((ts, i) => [stampCsv(ts), ...cols.map((k) => numCsv(rec[k][i]))]) };
+    }
+    if (S.tab === 'calendar') {
+      // one row per day and per hour of the chosen metric: hour "" is the whole day
+      const r = S.cal;
+      const header = ['date', 'hour', 'metric', 'avg', 'peak', 'recorded_s', 'alerts', 'network_events', 'rule_events'];
+      if (!r?.days) return { name: 'history-calendar', header, rows: [] };
+      const rows = [];
+      for (const d of r.days) {
+        if (d.avg == null && !d.events) continue;
+        const ev = d.events || {};
+        rows.push([d.day, '', r.metric, numCsv(d.avg), numCsv(d.peak), numCsv(d.covered), numCsv(ev.alerts ?? 0), numCsv(ev.network ?? 0), numCsv(ev.rules ?? 0)]);
+        (d.hours || []).forEach((v, h) => { if (v != null) rows.push([d.day, h, r.metric, numCsv(v), null, null, null, null, null]); });
+      }
+      return { name: `history-calendar-${r.metric}`, header, rows };
+    }
+    // watched programs: the selected program's series, or the list when none is open
+    const w = S.watchSeries;
+    if (w && w.id === S.watchSel && Array.isArray(w.t)) {
+      const cols = Object.keys(w).filter((k) => k !== 't' && Array.isArray(w[k]) && w[k].length === w.t.length);
+      return { name: 'history-watch', header: ['time', 'program', ...cols], rows: w.t.map((ts, i) => [stampCsv(ts), w.name, ...cols.map((k) => numCsv(w[k][i]))]) };
+    }
+    const items = S.watch?.items || [];
+    return {
+      name: 'history-watch-list', header: ['program', 'active', 'since', 'first', 'last', 'samples'],
+      rows: items.map((x) => [x.name, x.active, stampCsv(x.since), x.first ? stampCsv(x.first) : '', x.last ? stampCsv(x.last) : '', numCsv(x.rows)]),
+    };
+  }
+  // export.js loads after this file: register once the page has started (both files run before ON_INIT)
+  ON_INIT.push(() => { if (window.CSV_EXPORTERS) window.CSV_EXPORTERS[ID] = historyExport; });
 
   // Live page / processes: right-click → watch this program long-term.
   PROC_MENU_EXT.push((sel, app) => {
