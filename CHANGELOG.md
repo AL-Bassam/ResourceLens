@@ -1,5 +1,40 @@
 # Changelog
 
+Arabic: [CHANGELOG.ar.md](CHANGELOG.ar.md)
+
+## 1.5.0
+
+Safety, process management, history and the tray.
+
+Safety and privacy
+- The option "Start with Windows as administrator" is removed. It created a scheduled task that ran the program with administrator rights at every sign-in from a folder the user can write to, so any program running under the same account could have gained administrator rights silently. If the task from an earlier version exists, the app explains this once and offers a button to remove it (one administrator prompt). Plain start with Windows is unchanged, and "Restart as administrator" for the current session remains for per-process network usage and Lenovo sensors.
+- Starting, stopping and restarting services now goes through a short-lived helper that is started with an administrator prompt for that one action and exits. It accepts only a fixed list of operations, checks every argument itself, and refuses to stop core system and security services or to start remote-access services. The rest of the app stays without administrator rights.
+- The window shows only its own pages: navigation to any other address, new windows, downloads and permission requests are blocked, and a content security policy applies to every page.
+- The history database is backed up and the backup checked before any change to its structure. If the backup cannot be made, nothing is changed.
+- Recording can be paused for 15 minutes, 1 hour, until restart or until resumed. Nothing is written to history while paused; process rules keep working.
+- A list of applications whose window titles are never recorded.
+- The ACPI thermal-zone reading is off by default on computers with a battery; it can be turned back on in Settings. If it was the only CPU temperature source, the app says so once after the update.
+- The tray icon appears without waiting for the history database check at startup.
+
+Processes
+- Select several processes and end them, change their priority, or suspend and resume them together.
+- A tree view of processes by parent, and grouping by user.
+- Suspend and resume your own programs; system and critical processes are refused, and everything suspended is resumed when ResourceLens exits.
+- Window actions for a process: bring to front, minimize, maximize, restore, close, always on top. Pick a process by dragging the crosshair onto its window.
+- Find which programs are using a file (Restart Manager), and end them.
+- Restart Windows Explorer.
+
+History
+- A "History and analysis" page: the last 10 minutes at 1-second resolution while the window is open (kept in memory only), a 30-day calendar heatmap with events, and long-term watching of up to 10 programs (50 MB in total) beyond the normal retention.
+- Battery charge, state and rate are recorded on computers with a battery.
+- One set of colour thresholds for the whole interface: red at the alert level, amber below it.
+
+Tray and desktop
+- The tray icon can show the CPU load as a number, with a card of current readings on hover.
+- A small desktop widget (off by default), movable, with optional click-through and opacity.
+- A global shortcut to show the window (none by default).
+- Every page can be exported to CSV (UTF-8 for Excel, protected against formula injection).
+
 ## 1.4.2
 
 - Text in the window can be selected with the mouse and copied with Ctrl+C. Previously nothing could be selected. Live pages hold their refresh for up to 30 seconds while text is selected, so the selection is not lost.
