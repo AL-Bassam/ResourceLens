@@ -70,6 +70,19 @@ internal static class ElevatedHelper
         // that no longer exists). Only that task of the desktop's user, verified first (Autostart.IsLegacyTask); there
         // is no operation that creates a task.
         ["autostart.unregister"] = new(0, _ => true, (_, dry) => Autostart.UnregisterLegacyTask(dry), SameUserOnly: true),
+        // ---- phase 5 ----
+        // A service's start type: one of four, never boot/system, never "disabled" for a service ResourceLens would not
+        // stop, never "more readily started" for one that opens the PC to the network (ServicePolicy.StartTypeRefusal).
+        ["service.starttype"] = new(2, a => ServicePolicy.NameLooksValid(a[0]) && ServicePolicy.StartTypeFromText(a[1]) is not null,
+            (a, dry) => ServiceOps.SetStartType(a[0], a[1], dry, out _)),
+        // Windows Firewall: only the pair of rules named "ResourceLens block: <exe>" (ModNetFirewall's own checks).
+        ["firewall.block"] = new(1, a => ModNetFirewall.BlockPathLooksValid(a[0]), (a, dry) => ModNetFirewall.HelperBlock(a[0], dry)),
+        ["firewall.unblock"] = new(1, a => ModNetFirewall.ExeNameLooksValid(a[0]), (a, dry) => ModNetFirewall.HelperUnblock(a[0], dry)),
+        // All-users startup entries: only their StartupApproved value, for an entry that exists in that source.
+        ["startup.set"] = new(3, a => StartupApps.MachineSourceLooksValid(a[0]) && StartupApps.EntryLooksValid(a[1]) && a[2] is "0" or "1",
+            (a, dry) => StartupApps.SetMachine(a[0], a[1], a[2] == "1", dry)),
+        // One IPv4 TCP connection of a process that belongs to the desktop's user (TcpClose).
+        ["tcp.close"] = new(5, TcpClose.TextOk, TcpClose.Run, SameUserOnly: true),
     };
 
     public static bool IsKnown(string op) => Ops.ContainsKey(op);

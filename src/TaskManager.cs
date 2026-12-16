@@ -191,6 +191,8 @@ internal static class StartupApps
                 {
                     id = $"{s.Id}|{name}", name = Path.GetFileNameWithoutExtension(name), descr, command = ProcessDetails.Redact(cmd), path,
                     publisher, source = s.Id, enabled, needsAdmin = s.Hive == Registry.LocalMachine,
+                    // phase 5: the user's own entries can be deleted (and restored); not the app's own autostart entry
+                    canDelete = (s.Id == "folder" || s.Id == "hkcu") && !(s.Id == "hkcu" && name == ModSysStartup.OwnRunValue),
                 });
             }
         }
@@ -204,19 +206,81 @@ internal static class StartupApps
         var s = Sources().FirstOrDefault(x => x.Id == id[..bar]);
         if (s is null) return new { ok = false, error = "failed" };
         string name = id[(bar + 1)..];
+        // All-users entries: through the elevated helper's startup.set (one Windows prompt per change), which checks
+        // the entry again and writes only its StartupApproved value.
+        if (s.Hive == Registry.LocalMachine)
+        {
+            if (!EntryLooksValid(name)) return new { ok = false, error = "invalid" };
+            int code = ElevatedClient.Run("startup.set", s.Id, name, enabled ? "1" : "0");
+            string? error = ElevatedClient.Error(code);
+            return new { ok = error is null, error, detail = ElevatedClient.Detail(code) };
+        }
         try
         {
-            using var k = s.Hive.CreateSubKey(Approved + s.ApprovedName, true);
-            var data = new byte[12];
-            data[0] = enabled ? (byte)2 : (byte)3;
-            if (!enabled) BitConverter.GetBytes(DateTime.UtcNow.ToFileTimeUtc()).CopyTo(data, 4);
-            k.SetValue(name, data, RegistryValueKind.Binary);
+            WriteApproved(s, name, enabled);
             return new { ok = true };
         }
         catch (UnauthorizedAccessException) { return new { ok = false, error = "access-denied" }; }
         catch (System.Security.SecurityException) { return new { ok = false, error = "access-denied" }; }
         catch (Exception ex) { return new { ok = false, error = "failed", detail = ex.Message }; }
     }
+
+    static void WriteApproved(Source s, string name, bool enabled)
+    {
+        using var k = s.Hive.CreateSubKey(Approved + s.ApprovedName, true);
+        var data = new byte[12];
+        data[0] = enabled ? (byte)2 : (byte)3;
+        if (!enabled) BitConverter.GetBytes(DateTime.UtcNow.ToFileTimeUtc()).CopyTo(data, 4);
+        k.SetValue(name, data, RegistryValueKind.Binary);
+    }
+
+    // ---- the elevated helper's startup.set <hklm|hklm32|folderall> <entry> <0|1> (ElevatedHelper.Ops) ----
+
+    /// <summary>The all-users sources: the only ones startup.set accepts.</summary>
+    public static bool MachineSourceLooksValid(string? source) => source is "hklm" or "hklm32" or "folderall";
+
+    /// <summary>Text check of an entry name (a Run value name or a file name in the Startup folder).</summary>
+    public static bool EntryLooksValid(string? name) =>
+        name is { Length: > 0 and <= 260 } && !name.Any(char.IsControl) && !name.Contains('"') && name.Trim().Length > 0;
+
+    /// <summary>
+    /// startup.set: the entry must exist in that all-users source right now (a Run value, or a file directly in the
+    /// common Startup folder); then only its StartupApproved value is written. Nothing is deleted or created elsewhere.
+    /// </summary>
+    public static int SetMachine(string source, string entry, bool enabled, bool dryRun)
+    {
+        if (!MachineSourceLooksValid(source) || !EntryLooksValid(entry)) return ElevatedHelper.BadArgument;
+        var s = Sources().First(x => x.Id == source);
+        try
+        {
+            bool exists;
+            if (s.RunKey is not null)
+            {
+                using var k = s.Hive.OpenSubKey(s.RunKey);
+                exists = k?.GetValueNames().Contains(entry, StringComparer.OrdinalIgnoreCase) == true;
+            }
+            else
+            {
+                // a file name only: no folder part, no "..", and the file lies directly in the common Startup folder
+                if (entry.IndexOfAny(new[] { '\\', '/', ':' }) >= 0 || entry is "." or ".." || entry.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                    return ElevatedHelper.BadArgument;
+                exists = s.Folder is not null && File.Exists(Path.Combine(s.Folder, entry));
+            }
+            if (!exists) return ElevatedHelper.Gone;
+            if (dryRun) return ElevatedHelper.Ok;
+            WriteApproved(s, entry, enabled);
+            return ElevatedHelper.Ok;
+        }
+        catch (UnauthorizedAccessException) { return ElevatedHelper.Win32 | 5; }
+        catch (System.Security.SecurityException) { return ElevatedHelper.Win32 | 5; }
+        catch { return ElevatedHelper.Failed; }
+    }
+
+    /// <summary>The per-user sources and where they live (for the deleted-entries store, ModSysStartup).</summary>
+    internal const string UserRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    internal const string UserApprovedRun = Approved + "Run";
+    internal const string UserApprovedFolder = Approved + "StartupFolder";
+    internal static string UserStartupFolder => Environment.GetFolderPath(Environment.SpecialFolder.Startup);
 
     static string? ExeFromCommand(string cmd)
     {
@@ -284,6 +348,19 @@ internal static class ServicesInfo
             var verdict = ServicePolicy.NameLooksValid(s.Name)
                 ? ServicePolicy.Evaluate(s.Name, s.Type, s.State, s.ControlsAccepted, start, prot, host)
                 : new ServiceVerdict("invalid", "invalid");
+            // Phase 5: which start types the page offers (the helper decides again from the service handle).
+            // startTypes: the types it may be set to (the current one included); noStartType: why there is nothing else.
+            var startTypes = new List<string>(4);
+            string? noStartType = ServicePolicy.NameLooksValid(s.Name) ? null : "invalid", firstRefusal = null;
+            string current = start == 2 && delayed ? "auto-delayed" : start switch { 2 => "auto", 3 => "manual", 4 => "disabled", _ => "" };
+            if (noStartType is null)
+                foreach (var target in StartTypeNames)
+                {
+                    string? why = ServicePolicy.StartTypeRefusal(s.Name, s.Type, s.State, s.ControlsAccepted, start, prot, host, ServicePolicy.StartTypeFromText(target)!.Value.Start);
+                    if (why is null) startTypes.Add(target);
+                    else firstRefusal ??= why;
+                }
+            if (noStartType is null && !startTypes.Any(x => x != current)) noStartType = firstRefusal;
             list.Add(new
             {
                 name = s.Name, display = s.Display, descr, pid = s.Pid == 0 ? (int?)null : s.Pid, account,
@@ -291,10 +368,13 @@ internal static class ServicesInfo
                 startType = start switch { 0 => "boot", 1 => "system", 2 => delayed ? "auto-delayed" : "auto", 4 => "disabled", _ => "manual" },
                 canStart = verdict.CanStart, canStop = verdict.CanStop,
                 noStart = verdict.StartRefusal, noStop = verdict.StopRefusal,
+                startTypes, noStartType,
             });
         }
         return list;
     }
+
+    static readonly string[] StartTypeNames = { "auto", "auto-delayed", "manual", "disabled" };
 
     /// <summary>
     /// The dashboard's start / stop / restart. Both words come from the page and are treated as untrusted: the action
