@@ -7,8 +7,19 @@ internal static class Log
 
     public static void Write(string where, Exception ex) => Write($"{where}: {ex}");
 
+    /// <summary>
+    /// Set by the MCP mode: it must not create anything in the data folder, so what would go to errors.log goes to
+    /// stderr (stdout carries only protocol messages).
+    /// </summary>
+    internal static bool ToStderr;
+
     public static void Write(string message)
     {
+        if (ToStderr)
+        {
+            try { Console.Error.WriteLine("resourcelens: " + message.Replace('\r', ' ').Replace('\n', ' ')); } catch { }
+            return;
+        }
         try
         {
             lock (Gate)

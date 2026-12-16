@@ -428,7 +428,20 @@ ResourceLens.exe --elevated-op <op> [<arg> ...]
 
 - حدود: مدى زمني أقصى وعدد صفوف أقصى لكل نداء.
 - اختبار: فحص آلي يستدعي كل أداة على نسخة البيانات ويتأكد أن أي نص من `strings` أو `inst.cmd` أو `inst.title` لا يظهر في المخرجات.
-- «غير مُتحقَّق»: عمل stdio مع ملف من نوع `WinExe` حين يشغّله عميل MCP، وإصدار البروتوكول المطلوب.
+- «غير مُتحقَّق»: عمل الخادم مع **عميل MCP حقيقي** (Claude Desktop أو Claude Code أو غيرهما)؛ ما اختُبر هو عميل مكتوب لهذا الغرض (`--selftest`). عمل stdio مع `WinExe` **تحقق** (المرحلة 7، `PROGRESS.md`).
+
+**كما بُني (المرحلة 7)** — تفاصيل لم تكن في التصميم:
+
+- **الإرسال**: `args[0] == "--mcp"` في `Program.Main` بعد فحص «العملية المرفوعة» وقبل فحص الحاوية (`Sandbox.IsRedirected` يكتب ملفاً في مجلد البيانات) وقبل الـ mutex. `Log.ToStderr = true`: كل ما كان يذهب إلى `errors.log` يذهب إلى stderr، فلا يُنشأ شيء في مجلد البيانات.
+- **الإعدادات**: `AppSettings.LoadReadOnly()` (لا ينشئ `settings.json` حين يغيب، بخلاف `Load()`). ملف تالف أو غائب = مغلق.
+- **مغلق**: سطر واحد على stderr، ثم إن وصل أول طلب خلال ثانية ونصف يُجاب بخطأ JSON-RPC واحد (`-32000`)، ثم الخروج بالرمز 3. لا يُكتب شيء آخر في stdout.
+- **المصدر**: `Queries` يأخذ `IHistoryReader` (واجهة من عضوين: `OpenReader()` و`HasBatteryColumns`)؛ `Store` ينفّذها، و`McpHistory` (في `src/McpTools.cs`) ينفّذها للقراءة فقط: اتصال قصير لكل نداء، `Mode=ReadOnly`، `query_only=1`، بلا تجميع اتصالات. ملف WAL مفتوح للقراءة فقط **ينشئ** `-wal` و`-shm` إن غابا (اختُبر: 0 بايت و32 KB بقيا في المجلد)، فإن لم يوجدا معاً (التطبيق مغلق، والإغلاق يفرّغ الـ WAL) يُفتح الملف `immutable=1`: بلا أقفال وبلا ملفات جانبية. القرار لكل نداء.
+- **`features.db` لا يُفتح إطلاقاً**: ما فيه إما شبكي (`network_events`، `network_seen`: أسماء مضيفين)، أو سجل نشاط القواعد (`rules_events.detail`: نص حر)، أو عدّادات؛ ولا أداة من الست تحتاجه. أقل صلاحية ممكنة.
+- **قائمة الحقول المسموحة**: كل أداة تعيد قراءة مصدرها كـ JSON (`Js(...)`) وتبني مخرجها بتسمية صريحة لكل حقل؛ ما لم يُسمَّ لا يخرج، أياً كان ما في المصدر. أسماء النصوص الحرة (اسم تطبيق، وصف، اسم خدمة) تمر بـ `Clean` (تُحذف محارف التحكم ويُقصّ الطول). `overview.latest` يختار أعمدة `sys` بأسمائها: لا `fg_iid` ولا `fg_title`.
+- **المسارات**: لا مسار كامل في أي مخرج، لا `names.path` ولا مسار عنصر بدء التشغيل؛ اسم الملف فقط (`executable`). السبب: المسارات تحمل اسم المستخدم وأسماء المجلدات والمشاريع.
+- **الحدود**: أقصى مدى 744 ساعة (31 يوماً) لكل أداة؛ `limit` للتطبيقات ≤ 50، وللأحداث ≤ 100، وللخدمات ≤ 500؛ نقاط السلسلة 10–200؛ مخرج أكبر من 250 ألف حرف يُرفض. الحجج مدقَّقة: اسم غير معروف أو نوع خاطئ أو قيمة خارج الحد = `isError: true` برسالة تشرح الحد (ليصحح النموذج ندائه)؛ أداة غير معروفة = خطأ بروتوكول `-32602`.
+- **البروتوكول**: الإصدار `2025-06-18`؛ يُقبل أيضاً `2025-03-26` و`2024-11-05` (يُردّ ما طلبه العميل إن كان من الثلاثة، وإلا الأحدث). لا دفعات (batch)، لا `resources` ولا `prompts`، كل أداة بـ `annotations` (`readOnlyHint: true`). أقصى طول لسطر الطلب مليون محرف. علامة ترتيب البايت (BOM) أول سطر تُتجاهل (بعض كتّاب stdin يضيفونها).
+- **القناة**: stdin ثم stdout بأسطر JSON بلا BOM؛ معالجة تتابعية على خيط واحد؛ يخرج الخادم برمز 0 عند إغلاق stdin.
 
 **التوزيع.** `.github/workflows/` (بناء عند كل دفع، وإصدار عند وسم `v*`)؛ `CODE_SIGNING_POLICY.md`؛ التوقيع عبر SignPath بعد `build-setup.ps1` (لا توقيع فيه اليوم). ARM64: ملف بناء منفصل بـ `win-arm64`، وتعطيل AMD ADL عنده عند نقطة الإنشاء (`Sensors.cs` السطر 95) بفحص معمارية العملية؛ توفر المكتبات الأصلية لـ ARM64 في الحزم الحالية «غير مُتحقَّق». فحص التحديثات: لا تصميم قبل قرار المستخدم (س2). وتشغيل `--check` على مشغّلات GitHub (يحتاج سطح مكتب و WebView2) «غير مُتحقَّق».
 
@@ -442,7 +455,7 @@ ResourceLens.exe --elevated-op <op> [<arg> ...]
 | 4 | `src/TrayIcon.cs`، `src/TrayCard.cs`، `src/WidgetWindow.cs`، `src/TaskbarWindow.cs` (اختياري)، `ui/export.js` | `TrayApp.cs`، `HotkeyWindow.cs`، `MainForm.cs`، `AppSettings.cs`، `ui/app.js`، `ui/index.html` |
 | 5 | `src/ModSys.cs`، `ui/startup.js`، `ui/services.js` | `ElevatedHelper.cs`، `ModNet.cs`، `ModNetFirewall.cs`، `TaskManager.cs`، `ui/app.js` (حذف الصفحتين المنقولتين)، `ui/network.js`، `ui/index.html`، `AppCheck.cs` |
 | 6 | `src/ModDisk.cs`، `src/ModDiskNative.cs`، `ui/disk.js`، `ui/disk.css` | `ElevatedHelper.cs`، `ui/index.html`، `AppCheck.cs`، `SelfTest.cs` |
-| 7 | `src/McpServer.cs`، `src/McpTools.cs` | `Program.cs`، `Queries.cs`، `QueriesDetail.cs`، `AppSettings.cs`، `ui/safety.js` (صف MCP في بطاقة الخصوصية، يحتاج موضع `settingsSlot('privacy')`) |
+| 7 (مبني) | `src/McpServer.cs`، `src/McpTools.cs`، `src/SelfTestMcp.cs`، `src/AppCheckMcp.cs`، `ui/mcp.js` | `Program.cs`، `Queries.cs` (واجهة `IHistoryReader`)، `Store.cs` (ينفّذها)، `AppSettings.cs` (`McpEnabled`، `LoadReadOnly`)، `Log.cs` (`ToStderr`)، `SelfTest.cs`، `AppCheck.cs`، `ui/safety.js` (`settingsSlot('privacy')` داخل البطاقة)، `ui/safety.css`، `ui/index.html` — **`QueriesDetail.cs` لم يُعدَّل** (يستعمل `Db` فقط، وهو الآن الواجهة) |
 | 8 | `.github/workflows/*.yml`، `CODE_SIGNING_POLICY.md`، `build-setup-arm64.ps1` | `Sensors.cs`، `build-setup.ps1`، `README.md`، `README.en.md` |
 
 كل وحدة جديدة تتبع نمط القسم 7: ملف `src/Mod<Name>.cs` + ملف `ui/<id>.js` خاص، ليبقى `ui/app.js` عند حجمه.

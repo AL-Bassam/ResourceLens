@@ -2,10 +2,21 @@ using Microsoft.Data.Sqlite;
 
 namespace ResourceLens;
 
-/// <summary>Read-side queries used by the dashboard. Results are plain objects serialized to JSON.</summary>
-public sealed partial class Queries(Store store)
+/// <summary>
+/// What <see cref="Queries"/> needs of a history file: a connection that can only read, and whether the schema has the
+/// battery columns. <see cref="Store"/> is one (the app's own); the MCP server has another that never writes, never
+/// migrates and never creates a file (<see cref="McpHistory"/>).
+/// </summary>
+public interface IHistoryReader
 {
-    Store Db => store;
+    SqliteConnection OpenReader();
+    bool HasBatteryColumns { get; }
+}
+
+/// <summary>Read-side queries used by the dashboard. Results are plain objects serialized to JSON.</summary>
+public sealed partial class Queries(IHistoryReader store)
+{
+    IHistoryReader Db => store;
 
     static long Bucket(long from, long to, int points) => Math.Max(1000, (long)Math.Ceiling((to - from) / (double)Math.Max(10, points)));
 

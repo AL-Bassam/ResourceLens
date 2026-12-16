@@ -100,6 +100,12 @@ public sealed partial class AppSettings
     /// <summary>Animated (smooth) wheel scrolling in the dashboard. Off = the page follows the wheel instantly.</summary>
     public bool SmoothScrolling { get; set; } = false;
 
+    /// <summary>
+    /// Lets `ResourceLens.exe --mcp` answer an AI client over stdio (read-only; see McpServer). Off until the user
+    /// turns it on in Settings → Privacy: with it off the mode refuses at once and reads nothing.
+    /// </summary>
+    public bool McpEnabled { get; set; } = false;
+
     public string Language { get; set; } = DefaultLanguage;
     /// <summary>Arabic on Arabic Windows, English otherwise (the installer sets the same on first install).</summary>
     static string DefaultLanguage => System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ar" ? "ar" : "en";
@@ -180,6 +186,25 @@ public sealed partial class AppSettings
         var d = new AppSettings();
         d.Save();
         return d;
+    }
+
+    /// <summary>
+    /// The settings file as it is, or the defaults: never writes (<see cref="Load"/> creates the file when it is missing).
+    /// The MCP mode uses it, because that mode must not create or change anything in the data folder.
+    /// </summary>
+    public static AppSettings LoadReadOnly()
+    {
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), JsonOpts) ?? new AppSettings();
+                s.Normalize();
+                return s;
+            }
+        }
+        catch { /* corrupt file: the defaults, which keep MCP off */ }
+        return new AppSettings();
     }
 
     public void Save()

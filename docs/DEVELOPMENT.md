@@ -31,6 +31,7 @@ For day-to-day work, `dotnet build` produces a Debug build in `bin\Debug`.
 | `--probe-sensors [--acpi=on\|off]` | Lists the sensor sources and GPU adapters found, with three readings, in `%TEMP%\resourcelens-sensors.txt`. Says whether the PC has a battery and whether the ACPI thermal zone is read. |
 | `--selftest-admin [--test-service=<name>]` | Tests per-process network (ETW) and the elevated helper; needs administrator rights. A real service is started or stopped only when one is named, and is put back as it was. It never creates or removes a logon task: an old elevated logon task left by 1.4.x is only read, and its removal is run as a dry run. The report goes to `%TEMP%\resourcelens-selftest-admin.txt` only, as a new file (not through a link or junction). |
 | `--startup-trace=<file>` | Writes when each startup step finished (milliseconds since the process started). |
+| `--mcp` | A read-only [MCP](https://modelcontextprotocol.io) server over stdin/stdout, for an AI client that starts it as a child process, see "MCP server" below. Must be the first argument. Off until *Settings → Privacy → MCP server* is switched on (else it prints one line on stderr, answers the first request with one JSON-RPC error and exits with code 3). It runs next to the normal app, opens `history.db` read-only and never creates or changes a file. Test it with `RESOURCELENS_DATADIR` set to a copy of the data. |
 | `--exit` | Asks the running copy to shut down cleanly (used by the installer). Waits for every `ResourceLens` process to end, including ones in other data folders. |
 | `--uninstall [--quiet]` | What *Installed apps* runs. |
 | `--devserver` (Debug only) | Serves the UI from `ui/` on disk at `http://localhost:5178` (or `RESOURCELENS_DEVPORT`) for fast UI work. |
@@ -85,6 +86,7 @@ Combine it with `--check` to see how every page behaves without those readings.
 | `src/Sensors.cs`, `src/SensorHub.cs` | Temperatures, clocks and power (AMD ADL, D3DKMT, Lenovo WMI, ACPI), read on one shared thread |
 | `src/Store.cs`, `src/StoreRepair.cs` | SQLite storage, rollups and retention; integrity checks and automatic repair |
 | `src/Queries.cs`, `src/QueriesDetail.cs` | Time series, moments, per-process detail, insights |
+| `src/McpServer.cs`, `src/McpTools.cs`, `ui/mcp.js` | The MCP server (JSON-RPC over stdio, protocol `2025-06-18`) and its six read-only tools (`overview`, `processes`, `history`, `events`, `services`, `startup`); the Settings row |
 | `src/Exporter.cs`, `src/SystemInfo.cs` | The AI-ready JSON report and CSV |
 | `src/PerfMonitor.cs`, `src/HardwareInfo.cs` | The Performance page: 1-second samples, hardware details |
 | `src/TaskManager.cs` | End task, priority, startup apps, services |
@@ -102,10 +104,40 @@ Combine it with `--check` to see how every page behaves without those readings.
 | `src/RecordingPause.cs` | Pausing the recording (15 minutes, 1 hour, until restart, until resumed) |
 | `src/StartupTrace.cs` | Startup timing marks (`--startup-trace`) |
 | `ui/safety.*` | Pause control, privacy card, ACPI choice and notice, history backups, protected services |
-| `src/AppCheck.cs` | The `--check` release check |
-| `src/SelfTest.cs`, `src/SelfTestSafety.cs` | `--selftest`, `--selftest-admin`, `--bench`, `--probe-sensors` |
+| `src/AppCheck.cs`, `src/AppCheckMcp.cs` | The `--check` release check |
+| `src/SelfTest.cs`, `src/SelfTestSafety.cs`, `src/SelfTestMcp.cs` | `--selftest` (the MCP part starts `--mcp` as a child on a copy of `history.db` and runs the leak check), `--selftest-admin`, `--bench`, `--probe-sensors` |
 | `setup/` | The installer |
 | `ui/` | The dashboard: HTML/CSS/JS, ECharts and the IBM Plex Sans Arabic font, all local |
+
+## MCP server
+
+`ResourceLens.exe --mcp` lets an AI client (started by you, such as Claude) ask about the recorded history. It is off
+until *Settings → Privacy → Read-only MCP server* is switched on and saved. A client config looks like this (the exact
+file and keys depend on the client; **tested here only with the test client in `--selftest`, not with a real client**):
+
+```json
+{ "mcpServers": { "resourcelens": { "command": "C:\\Program Files\\ResourceLens\\ResourceLens.exe", "args": ["--mcp"] } } }
+```
+
+Use the path shown in the Settings row. The server speaks JSON-RPC 2.0, one JSON message per line on stdin and stdout
+(protocol revision `2025-06-18`; `2025-03-26` and `2024-11-05` are also accepted), and exits when stdin closes. It
+listens on no port and makes no request. It runs next to the normal app, reads `history.db` read-only
+(`features.db` is not opened) and never creates, migrates or writes a file in the data folder (`RESOURCELENS_DATADIR`
+is honoured, as in the app).
+
+| Tool | Gives | Bounds |
+|---|---|---|
+| `overview` | Newest sample; summary of a range (averages, peaks, byte totals) | range ≤ 31 days |
+| `processes` | Top applications by memory, CPU, GPU, disk or network; memory growth trend | ≤ 50 rows, range ≤ 31 days |
+| `history` | System metrics as 10–200 evenly spaced points | range ≤ 31 days |
+| `events` | Alerts (memory, CPU, temperature) with the top applications at that moment | ≤ 100 rows, range ≤ 31 days |
+| `services` | Listing of Windows services (name, display name, description, state, start type) | ≤ 500 rows |
+| `startup` | Startup items (name, description, publisher, file name, where registered, enabled) | — |
+
+Every field of every answer is named in `src/McpTools.cs`; nothing else is passed through. Never in an answer: window
+titles, command lines, network addresses (no tool reads connections), anything from the `strings` table, full file
+paths (file names only), the data folder or exe path. `--selftest` checks this on a copy of your history with planted
+canary rows and every title and command line in the file.
 
 ## Data
 

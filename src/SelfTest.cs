@@ -205,6 +205,8 @@ internal static partial class SelfTest
             ok &= CheckHistory(sb);
             // Phase 4: background and UI (shortcut text, settings limits, CSV writer, tray icon pictures and handles)
             ok &= CheckBackground(sb);
+            // Phase 7: the read-only MCP server, run as a child on a copy of the history file
+            ok &= CheckMcp(sb);
         }
         catch (Exception ex) { sb.AppendLine("EXCEPTION " + ex); ok = false; }
         sb.AppendLine(ok ? "RESULT OK" : "RESULT FAIL");

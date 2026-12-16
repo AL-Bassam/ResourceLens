@@ -2,6 +2,13 @@
 
 Arabic: [CHANGELOG.ar.md](CHANGELOG.ar.md)
 
+## 1.6.0 (unreleased)
+
+Read-only MCP server (phase 7 of 1.6.0)
+- `ResourceLens.exe --mcp` is a Model Context Protocol server over stdin/stdout, so an AI app you run (such as Claude) can ask ResourceLens about your PC: an overview, the heaviest applications, system history, alert events, the Windows services and the startup items. It is **off by default**; switch it on under Settings → Privacy → "Read-only MCP server" (the row shows what it can and can never show, and the command line to give your AI app).
+- It never shows window titles, process command lines, network addresses (IP addresses and host names) or full file paths, and it cannot start, stop or change anything: every tool only reads, with bounded time ranges and row counts.
+- It opens the history file read-only and creates or changes nothing in your data folder. It listens on no port and makes no network request, and it runs next to the normal app.
+
 ## 1.5.0
 
 Safety, process management, history and the tray.

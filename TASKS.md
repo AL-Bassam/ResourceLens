@@ -189,13 +189,13 @@
 
 ## المرحلة 7 — MCP للقراءة فقط (1.6.0 مؤقتاً — س1)
 
-- [ ] ت7.1 `McpEnabled` في `src/AppSettings.cs`؛ توزيع `--mcp` في `Program.Main` قبل الـ mutex (`src/Program.cs` السطر 38).
-- [ ] ت7.2 مسار قراءة فقط لـ `Queries` (`src/Queries.cs`، `src/QueriesDetail.cs`) لا يحتاج `Store` (اليوم `new Queries(_store)`، `src/TrayApp.cs` السطر 49).
-- [ ] ت7.3 `src/McpServer.cs`: JSON-RPC عبر stdin/stdout. التحقق أولاً من أن stdio يعمل مع `OutputType=WinExe` حين يشغّله عميل MCP («غير مُتحقَّق»).
-- [ ] ت7.4 `src/McpTools.cs`: الأدوات الست بقائمة حقول مسموحة، وحدود المدى والصفوف.
-- [ ] ت7.5 فحص آلي للتسريب على نسخة البيانات: لا نص من `strings` ولا `inst.cmd` ولا `inst.title` ولا عنوان IP في أي مخرج.
-- [ ] ت7.6 صف MCP في بطاقة «الخصوصية» (تُرسمها `ui/safety.js`؛ تحتاج موضع `settingsSlot('privacy')` داخل البطاقة، غير موجود بعد، يملؤه ملف الوحدة بـ `settingsPart`).
-- [ ] ت7.7 معايير الإنجاز الستة.
+- [x] ت7.1 `McpEnabled` في `src/AppSettings.cs`؛ توزيع `--mcp` في `Program.Main` قبل الـ mutex (`src/Program.cs`). الدليل: `--selftest` حالة «مغلق» (لا ملف إعدادات / المفتاح مغلق): خطأ `-32000` وخروج 3 ولا ملفات.
+- [x] ت7.2 مسار قراءة فقط لـ `Queries`: واجهة `IHistoryReader` (`src/Queries.cs`)؛ `Store` و`McpHistory` (في `src/McpTools.cs`) ينفّذانها. `QueriesDetail.cs` لم يتغير. الدليل: `--selftest` يتحقق أن مجلد البيانات وSHA-256 لـ `history.db` لم يتغيرا بعد الجلسة، في حالتي الملف المغلق والملف الذي يكتب فيه التطبيق (WAL).
+- [x] ت7.3 `src/McpServer.cs`: JSON-RPC عبر stdin/stdout. **تحقق**: stdio يعمل مع `OutputType=WinExe` بأنابيب مُعاد توجيهها (جلسة كاملة، خروج 0 عند إغلاق stdin، stderr فارغ) وعبر `cmd /c "type … | exe --mcp"`. عميل MCP حقيقي: «غير مُتحقَّق».
+- [x] ت7.4 `src/McpTools.cs`: الأدوات الست بقائمة حقول مسموحة، وحدود المدى والصفوف. الدليل: `--selftest` ينادي كل أداة بالقيم الافتراضية وبأوسع المدى.
+- [x] ت7.5 فحص آلي للتسريب على نسخة البيانات: 24 مخرجاً، 328,528 حرفاً، مقابل 4,819 نصاً (391 من `strings`، 3,300 سطر أمر، 15 عنواناً، 1,113 `detail`، 4 مجموعات كناري) + أنماط IPv4/IPv6 + أسماء مفاتيح ممنوعة + مسارات الأقراص: **0 تسريب**.
+- [x] ت7.6 صف MCP في بطاقة «الخصوصية»: موضع `settingsSlot('privacy')` أُضيف في `ui/safety.js`، يملؤه `ui/mcp.js` بـ `settingsPart`. الدليل: `--check` (`AppCheckMcp.cs`) ‏12 فحصاً.
+- [x] ت7.7 معايير الإنجاز الستة: البناء 0 أخطاء؛ `--check` ‏370 ok و0 FAIL و`errors: []`؛ `--selftest` ‏RESULT OK (`mcp: ok (79 checks passed)`). التفاصيل في `PROGRESS.md` (2026-12-17).
 
 ### إصدار 1.6.0
 

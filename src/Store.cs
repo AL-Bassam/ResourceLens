@@ -45,7 +45,7 @@ public sealed class InstSample
 /// Full-resolution samples are kept for the configured number of days, then rolled up to
 /// 1-minute buckets, and to 5-minute buckets two weeks later, so months of history stay small.
 /// </summary>
-public sealed partial class Store : IDisposable
+public sealed partial class Store : IDisposable, IHistoryReader
 {
     public static string DbPath => Path.Combine(AppSettings.DataDir, "history.db");
     readonly string _cs;
