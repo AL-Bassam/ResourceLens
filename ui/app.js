@@ -49,10 +49,8 @@ const UI_ITEMS = {
   live: { cpu: 'col.cpu', mem: 'col.mem', disk: 'col.disk', net: 'col.net', gpu: 'col.gpu', details: 'view.details', endTask: 'pa.endTask' },
   processes: { memMax: 'col.memPeak', growth: 'col.growth', cpuAvg: 'col.cpuAvg', cpuMax: 'col.cpuPeak', ioR: 'col.diskR', ioW: 'col.diskW', net: 'col.net', gpuAvg: 'col.gpu', presence: 'col.presence' },
   insights: { peakMem: 'ins.peakMem', peakCpu: 'ins.peakCpu', peakTemp: 'ins.peakTemp', leaks: 'ins.leaks', episodes: 'ins.episodesShort', alerts: 'ins.alerts', topCpu: 'ins.topCpu', topDisk: 'ins.topDisk', topNet: 'ins.topNet' },
-  startup: { publisher: 'col.publisher', source: 'col.source' },
-  services: { descr: 'col.display', pid: 'col.pid', startType: 'col.startType' },
 };
-/* ================= Add-on pages (network.js, rules.js, counters.js) ================= */
+/* ================= Add-on pages (startup.js, services.js, network.js, rules.js, counters.js, …) ================= */
 // id -> { load(): Promise|void, stop?(), onLive?(live), subtitle?(): string }. The page's <section id="page-ID"> and nav
 // button live in index.html; its strings are merged into I18N by the module ("nav.ID", "title.ID", …).
 const PAGES = {};
@@ -465,7 +463,7 @@ function updateSubtitle() {
   const p = state.page;
   if (p === 'live') $('#pageSub').textContent = t('live.note', { s: fmtInterval(state.settings.intervalSeconds) });
   else if (p === 'perf') $('#pageSub').textContent = t('pf.last60');
-  else if (['settings', 'startup', 'services'].includes(p)) $('#pageSub').textContent = '';
+  else if (p === 'settings') $('#pageSub').textContent = '';
   else if (PAGES[p]) $('#pageSub').textContent = PAGES[p].subtitle?.() || '';
   else $('#pageSub').innerHTML = `<span class="num">${esc(rangeLabel())}</span>`;
 }
@@ -478,8 +476,6 @@ async function loadPage() {
     else if (state.page === 'insights') await loadInsights();
     else if (state.page === 'settings') renderSettings();
     else if (state.page === 'perf') startPerf();
-    else if (state.page === 'startup') await loadStartup();
-    else if (state.page === 'services') await loadServices();
     else if (PAGES[state.page]) await PAGES[state.page].load();
   } catch (e) { console.error(e); toast(e.message); }
 }
@@ -1789,79 +1785,6 @@ function fmtUptime(ms) {
   return `${d}:${p2(h)}:${p2(m)}:${p2(sec)}`;
 }
 
-/* ================= Startup apps ================= */
-async function loadStartup() {
-  const rows = await call('startupList');
-  state.suRows = rows;
-  renderStartup();
-}
-function renderStartup() {
-  const rows = state.suRows || [];
-  $('#suCount').innerHTML = t('su.count', { n: N(rows.length), e: N(rows.filter((r) => r.enabled).length) });
-  const needAdmin = rows.some((r) => r.needsAdmin) && !state.init.isAdmin;
-  $('#suTable').innerHTML = `<table><thead><tr><th>${t('col.name')}</th>${shown('startup', 'publisher') ? `<th>${t('col.publisher')}</th>` : ''}<th>${t('col.status')}</th>${shown('startup', 'source') ? `<th>${t('col.source')}</th>` : ''}<th></th></tr></thead><tbody>
-    ${rows.map((r) => `<tr data-id="${esc(r.id)}">
-      <td><div class="icon-cell">${r.path ? `<img src="fileicon?p=${encodeURIComponent(r.path)}" data-ph="${esc((r.name || '?')[0].toUpperCase())}">` : `<span class="ph">${esc((r.name || '?')[0].toUpperCase())}</span>`}<div><b>${esc(r.descr || r.name)}</b><span title="${esc(r.command)}">${esc(r.path || r.command)}</span></div></div></td>
-      ${shown('startup', 'publisher') ? `<td>${esc(r.publisher || '—')}</td>` : ''}
-      <td><div class="su-status"><label class="switch" title="${r.enabled ? t('su.enabled') : t('su.disabled')}"><input type="checkbox" data-su="${esc(r.id)}" ${r.enabled ? 'checked' : ''} ${r.needsAdmin && !state.init.isAdmin ? 'disabled' : ''}><i></i></label><span class="muted">${r.enabled ? t('su.enabled') : t('su.disabled')}</span></div></td>
-      ${shown('startup', 'source') ? `<td class="muted">${esc(t(`su.src.${r.source}`))}</td>` : ''}
-      <td><div class="row-btns">${r.path ? `<button class="mini-btn" data-loc="${esc(r.path)}">${t('pa.openLoc')}</button>` : ''}</div></td>
-    </tr>`).join('')}</tbody></table>${needAdmin ? `<div class="note" style="margin:10px">${t('su.adminNote')}</div>` : ''}`;
-  $$('#suTable input[data-su]').forEach((el) => el.addEventListener('change', async () => {
-    const res = await call('startupSet', { id: el.dataset.su, enabled: el.checked });
-    if (!res.ok) { toast(t(`pa.err.${res.error}`), 4000); el.checked = !el.checked; return; }
-    await loadStartup();
-  }));
-  $$('#suTable [data-loc]').forEach((b) => b.addEventListener('click', () => call('openFileLocation', { path: b.dataset.loc })));
-}
-
-/* ================= Services ================= */
-state.svFilter = 'all';
-async function loadServices() {
-  state.svRows = await call('services');
-  renderServices();
-}
-function renderServices() {
-  const rows = state.svRows || [];
-  $$('#svFilter button').forEach((b) => b.classList.toggle('active', b.dataset.v === state.svFilter));
-  $('#svCount').innerHTML = t('sv.count', { n: N(rows.length), r: N(rows.filter((r) => r.status === 'running').length) });
-  $('#svAdmin').innerHTML = state.init.isAdmin ? '' : `<div class="note">${t('sv.adminTip')}</div>`;
-  // What ResourceLens does not offer for a service, and why (the app decides; the page only shows it).
-  const locked = (why) => `<span class="sv-locked" title="${esc(t(`sv.no.${why}`))}">${LOCK_SVG}${esc(t('sv.locked'))}</span>`;
-  const svBtn = (r, a) => `<button class="mini-btn" data-sv="${a}" data-n="${esc(r.name)}" data-d="${esc(r.display)}">${t(`sv.${a}`)}</button>`;
-  const q = $('#svSearch').value.trim().toLowerCase();
-  const list = rows.filter((r) => (state.svFilter === 'all' || (state.svFilter === 'running' ? r.status === 'running' : r.status !== 'running'))
-    && (!q || r.name.toLowerCase().includes(q) || r.display.toLowerCase().includes(q) || (r.descr || '').toLowerCase().includes(q)));
-  const stColor = { running: 'var(--good)', stopped: 'var(--muted)', starting: 'var(--warn)', stopping: 'var(--warn)', paused: 'var(--warn)' };
-  const scroll = $('#svTable').scrollTop;
-  $('#svTable').innerHTML = `<table><thead><tr><th>${t('col.name')}</th>${shown('services', 'descr') ? `<th>${t('col.display')}</th>` : ''}${shown('services', 'pid') ? `<th class="r">${t('col.pid')}</th>` : ''}<th>${t('col.status')}</th>${shown('services', 'startType') ? `<th>${t('col.startType')}</th>` : ''}<th></th></tr></thead><tbody>
-    ${list.map((r) => `<tr>
-      <td><b>${esc(r.display)}</b><div class="muted num" style="font-size:11.5px">${esc(r.name)}</div></td>
-      ${shown('services', 'descr') ? `<td class="wrap">${esc(r.descr || '')}</td>` : ''}
-      ${shown('services', 'pid') ? `<td class="r num">${r.pid ?? '—'}</td>` : ''}
-      <td><span class="st-badge" style="--sc:${stColor[r.status] || 'var(--muted)'}">${esc(t(`sv.st.${r.status}`))}</span></td>
-      ${shown('services', 'startType') ? `<td class="muted">${esc(t(`sv.t.${r.startType}`))}</td>` : ''}
-      <td><div class="row-btns">
-        ${r.status === 'running' ? (r.canStop ? svBtn(r, 'stop') + (r.canStart ? svBtn(r, 'restart') : '') : locked(r.noStop))
-          : r.status === 'stopped' ? (r.canStart ? svBtn(r, 'start') : r.noStart === 'disabled' ? '' : locked(r.noStart)) : ''}
-      </div></td>
-    </tr>`).join('')}</tbody></table>`;
-  $('#svTable').scrollTop = scroll;
-  $$('#svTable [data-sv]').forEach((b) => b.addEventListener('click', async () => {
-    const a = b.dataset.sv;
-    const ok = await confirmDialog(t('sv.confirm', { a: t(`sv.${a}`), n: b.dataset.d }), b.dataset.n, t(`sv.${a}`), a !== 'start');
-    if (!ok) return;
-    $$('#svTable [data-sv]').forEach((x) => { x.disabled = true; }); // one request (and one Windows prompt) at a time
-    const res = await call('serviceControl', { name: b.dataset.n, action: a });
-    if (res.ok) toast(t('pa.done'));
-    else if (res.error === 'uac-cancelled') toast(t('pa.err.uac-cancelled'));
-    else if (res.error === 'protected') toast(t(`sv.no.${res.detail || 'protected'}`), 6000);
-    else toast(res.error === 'failed' && res.detail ? `${t('pa.err.failed')} (${res.detail})` : t(`pa.err.${res.error}`), 6000);
-    await loadServices();
-  }));
-}
-const LOCK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
-
 /* ================= Settings ================= */
 const sw = (key, disabled) => `<label class="switch"><input type="checkbox" data-k="${key}" ${state.draft[key] ? 'checked' : ''} ${disabled ? 'disabled' : ''}><i></i></label>`;
 const seg = (key, opts, fmt) => `<div class="seg" data-seg="${key}">${opts.map((o) => `<button data-v="${o}" class="${state.draft[key] === o ? 'active' : ''}">${fmt ? fmt(o) : o}</button>`).join('')}</div>`;
@@ -2249,8 +2172,6 @@ async function main() {
   $('.content').addEventListener('scroll', hideAllTips, { passive: true });
   $$('#liveView button').forEach((b) => b.addEventListener('click', () => { state.liveView = b.dataset.v; state.liveSel = null; renderLive(); }));
   $('#btnEndTask').addEventListener('click', () => endTask(state.liveSel, state.liveSel?.kind === 'app'));
-  $$('#svFilter button').forEach((b) => b.addEventListener('click', () => { state.svFilter = b.dataset.v; renderServices(); }));
-  $('#svSearch').addEventListener('input', () => renderServices());
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Delete' && state.page === 'live' && state.liveSel && !e.target.closest('input')) endTask(state.liveSel, state.liveSel.kind === 'app');
   });
