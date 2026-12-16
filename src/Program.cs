@@ -38,6 +38,11 @@ internal static class Program
             return 2;
         }
 
+        // The read-only MCP server (an AI client starts it and talks over stdio). Decided here, before the single-instance
+        // mutex (it runs next to the normal app) and before the container probe below (which writes a file into the data
+        // folder; this mode creates nothing there). See McpServer.
+        if (args.Length > 0 && args[0] == McpServer.Switch) return McpServer.Run();
+
         // Inside another app's container our data folder would be redirected (split database): restart outside it.
         // Test runs on their own data folder are left alone.
         if (!AppSettings.IsTestDataDir && Sandbox.IsRedirected(AppSettings.DataDir) && Sandbox.RelaunchOutside(args)) return 0;
