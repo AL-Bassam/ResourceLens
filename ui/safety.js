@@ -266,6 +266,7 @@
       </div>
     </div>
     <div class="note">${t('pv.note')}</div>
+    ${settingsSlot('privacy')}
   </div>`;
   }, (host, d) => {
     $$('[data-pause]', host).forEach((b) => b.addEventListener('click', () => setPause(b.dataset.pause)));

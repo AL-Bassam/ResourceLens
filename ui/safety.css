@@ -50,6 +50,12 @@
 .bk-item b { font-size: 12.5px; word-break: break-all; user-select: text; text-align: start; }
 .bk-item span { font-size: 12px; }
 
+/* ---- settings: MCP server row (ui/mcp.js, inside the Privacy card) ---- */
+.mcp-note ul { margin: 4px 0 10px; padding-inline-start: 18px; display: flex; flex-direction: column; gap: 3px; }
+.mcp-note .mcp-never li::marker { color: var(--bad); }
+.mcp-note .mcp-cmd-label { margin: 2px 0 6px; }
+.mcp-note .mcp-save { margin-top: 8px; }
+
 /* ---- services: what ResourceLens does not offer ---- */
 .sv-locked { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); cursor: help; white-space: nowrap; }
 .sv-locked svg { width: 13px; height: 13px; }
