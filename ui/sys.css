@@ -1,0 +1,13 @@
+/* Phase 5: startup, services and network management (startup.js, services.js, network.js). */
+#mdBody { white-space: pre-line; overflow-wrap: anywhere; }
+#suNote { margin: 0 0 12px; }
+.su-elev, .sv-elev { display: inline-grid; place-items: center; color: var(--warn); cursor: help; }
+.su-elev svg, .sv-elev svg, .su-shield { width: 14px; height: 14px; }
+.mini-btn:disabled { opacity: .4; cursor: not-allowed; border-color: var(--border); }
+.su-del:hover { border-color: #f87171; color: #f87171; }
+#svType, #svAccount { padding: 5px 8px; border-radius: 9px; font-size: 12.5px; max-width: 190px; }
+.sv-st { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.sv-st .mini-btn { padding: 1px 7px; display: inline-flex; align-items: center; gap: 4px; }
+.sv-acct { font-size: 12px; white-space: nowrap; }
+.ctx button.current { font-weight: 600; }
+.ctx button .ctx-tick { margin-inline-start: auto; color: var(--accent); }
