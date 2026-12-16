@@ -15,6 +15,83 @@
 
 ---
 
+## 2026-12-17 — المرحلة 5: الخدمات وبدء التشغيل والشبكة
+
+> الفرع `worktree-agent-a775ee98f924df0a3`، أُنشئ على `87fea97` (المطلوب: `87fea97` أو ما بعده؛ أُعيد إنشاء الـ worktree على `87fea97` مباشرة بدل `merge --ff-only`، والنتيجة واحدة). الكود: `638b9a1` (نقل الصفحتين بلا تغيير سلوك)، `70f71b0` (وحدة `sys` وعمليات المساعد)، `fbfb16c` (الواجهة)، `5332d86` (الفحوص)، `d89c00a` (الخدمات المعتمِدة)؛ الوثائق في الـ commit التالي. لم يُرفع شيء ولم يُدمج، ولم يُغيَّر رقم الإصدار.
+> كل تشغيل على نسخة جديدة من `%TEMP%\rl-baseline-data` (بلا `rules.json` و`network.json` و`counters.json`) في `%TEMP%\rl-p5-*` مع `RESOURCELENS_DATADIR`، وحُذفت بعد القراءة، ومخرجات `--check` في مجلد مؤقت خارج المستودع حُذف بعد القراءة. `%LOCALAPPDATA%\ResourceLens` والنسخة المثبتة لم تُمَسّا. لم يُطلب أي إذن مسؤول (UAC): كل ما يحتاج المساعد اختُبر بالرفض أو بالتشغيل الجاف أو بغياب الرفع.
+
+### 1. ما بُني (وأين)
+
+| البند | ما بُني | الملفات |
+|---|---|---|
+| ت5.1 نقل الصفحتين | نقل حرفي من `ui/app.js` (حُذف 81 سطراً) إلى ملفين بـ `registerPage` وعناصر `UI_ITEMS` الخاصة بهما، ثم الإضافات | `ui/startup.js`، `ui/services.js`، `ui/app.js`، `ui/index.html` |
+| ت5.2 الوحدة `sys` | `IFeature` بلا عيّنات ولا جداول؛ دوال `sys.*` فقط | `src/ModSys.cs` |
+| ت5.3 الحذف والاسترجاع (س16) | `sys.startupDelete {id}` لمصدرَي `hkcu` و`folder` فقط، لا عنصر `ResourceLens` نفسه (`own`). يُحفظ العنصر أولاً (نوع القيمة ونصها غير الموسَّع، أو بايتات الملف، وبايتات `StartupApproved`) في `startup-deleted.json` ثم يُحذف مع قيمة `StartupApproved`. حدود: 30 عنصراً، 4 MB، ملف المجلد ≤ 1 MB وإلا لا يُحذف (`too-large`). `sys.startupDeleted` و`sys.startupRestore {key}` و`sys.startupForget {key}`. الاسترجاع يتحقق من كل حقل عند كل قراءة: لا يكتب إلا قيمة تحت `HKCU\…\Run` أو ملفاً جديداً مباشرة في مجلد بدء التشغيل للمستخدم (`CreateNew`، لا `desktop.ini`، لا مسار)، ولا يستبدل عنصراً موجوداً (`exists`) | `src/ModSysStartup.cs`، `ui/startup.js` (تبويب «المحذوفة») |
+| ت5.4 المهام المجدولة | COM ‏`Schedule.Service` بربط متأخر (`GetTypeFromProgID` + `InvokeMember`)، مجلد `\Microsoft` لا يُدخل أصلاً، `TASK_ENUM_HIDDEN`، حدود 1000 مهمة و400 مجلد. لكل مهمة: الاسم، المجلد، الحالة، مفعّلة، آخر/التالي، نتيجة آخر تشغيل، أنواع المشغّلات، أول فعل `Exec` (مع `Redact`)، المنشئ. عرض فقط | `src/ModSysTasks.cs`، `ui/startup.js` (تبويب «المهام المجدولة») |
+| ت5.5 تصفية الخدمات | نوع البدء (الأربعة + «إقلاع/نظام») والحساب (LocalSystem، LocalService، NetworkService، آخر)، وعمود «الحساب» (عنصر قابل للإخفاء) | `ui/services.js`، `ui/sys.css` |
+| ت5.6 نوع البدء | `service.starttype` في المساعد؛ `ServicePolicy.StartTypeRefusal` (القاعدة في القسم 5 أدناه)؛ `ServiceOps.SetStartType`: `ChangeServiceConfigW` لنوع البدء فقط (كل ما عداه `SERVICE_NO_CHANGE`) و`ChangeServiceConfig2W` للتأجيل؛ `services` يحمل `startTypes` و`noStartType`؛ الواجهة: زر «تغيير» بدرع وقائمة بالأنواع المسموحة، وتأكيد التعطيل بأسماء الخدمات المعتمِدة (`sys.serviceDependents`، من `DependOnService` لأن `EnumDependentServices` يتطلب حقاً على مقبض الخدمة لا يُمنح للمستخدم في الخدمات الأساسية) | `src/ServiceControl.cs`، `src/TaskManager.cs`، `src/ElevatedHelper.cs`، `ui/services.js` |
+| ت5.7 عناصر كل المستخدمين | `startup.set <hklm\|hklm32\|folderall> <entry> <0\|1>`: العنصر موجود الآن، ثم قيمة `StartupApproved` فقط. `startupSet` (الاسم القديم) يوجّه مصادر HKLM إلى المساعد؛ المفتاح لم يعد معطّلاً بلا مدير (درع وتلميح) | `src/TaskManager.cs`، `ui/startup.js` |
+| ت5.8 جدار الحماية | `firewall.block <exePath>`/`firewall.unblock <exeName>` فوق `ModNetFirewall.Block`/`Unblock` كما هما، مع تحقق نصي جديد (`BlockPathLooksValid`، `ExeNameLooksValid`: مسار مطلق محلي، `.exe`، بلا `"` ولا `%`)؛ `network.block`/`unblock` عبر `ElevatedClient` ثم `List(fresh)`؛ حُذف حوار «تحتاج صلاحيات المسؤول» | `src/ModNetFirewall.cs`، `src/ModNet.cs`، `ui/network.js` |
+| ت5.9 قطع الاتصال | `tcp.close` (لمستخدم سطح المكتب فقط) و`sys.tcpClose`؛ `SetTcpEntry` بـ `DELETE_TCB`، IPv4 فقط؛ `canClose` لكل صف في `network.connections` (مخزَّن لكل PID في الطلب)؛ «قطع الاتصال» في قائمة الصف، معطّل مع السبب لغير ذلك | `src/TcpClose.cs`، `src/ModNet.cs`، `ui/network.js` |
+| ت5.10 البحث العكسي (س3) | `AppSettings.ReverseDns` (افتراضياً `true`) في ملف جزئي جديد؛ مغلقاً لا يُستدعى `ModNetDns.Get` أصلاً. المفتاح في «إعدادات الشبكة» (يحفظ الإعدادات العامة)، و`network.connections` يعيد `reverseDns`. موثَّق في قسم الخصوصية في `README.md` و`README.en.md` | `src/AppSettingsSys.cs`، `src/ModNet.cs`، `ui/network.js` |
+| ت5.11 الاختبارات | `src/AppCheckSys.cs` (سطر استدعاء واحد لكل جزء في `AppCheck.cs`)؛ `src/SelfTestSys.cs` (`CheckSys` و`CheckSysElevated`، سطر واحد لكل منهما في `SelfTest.cs`) | — |
+
+ملفات لم تُعدَّل لتفادي التعارض مع المرحلة 7: `AppSettings.cs` (الإعداد الجديد `bool` لا يحتاج سطر `Normalize`)، `Program.cs`، `Queries*.cs`، `ui/safety.js`.
+
+### 2. معايير الإنجاز: الأوامر والنتائج
+
+1. **البناء** — `powershell -ExecutionPolicy Bypass -File build-setup.ps1`: رمز الخروج 0، ‏`0 Warning(s)`/`0 Error(s)` (تحذير MSB3277 كما في خط الأساس)، ولا أي تحذير تقليم `IL2xxx`/`IL3xxx` في السجل. `publish\ResourceLens.exe` ‏52,988,602 بايت، و`dist\ResourceLens-Setup.exe` ‏21,786,624 (v1.5.0؛ الرقم لم يُغيَّر).
+2. **`--check`** — `$env:RESOURCELENS_DATADIR=<نسخة جديدة>; publish\ResourceLens.exe --check=<مجلد مؤقت خارج المستودع>\check.txt`: رمز 0 في 320 ثانية؛ 500 سطر، **487 `ok` و0 `FAIL`**؛ `ui: {"errors":[],"charts":29,…}`؛ `schema: v4 -> v5, backup …(161,447,936 bytes)`. الجزء الجديد (`AppCheckSys`): 120 سطر `ok` للدوال (فحوص وأسطر استدعاء) و11 فحصاً للصفحات، منها: كل رفض بلا طلب UAC (نوع البدء لـ `RpcSs`/`wuauserv`، خدمة غير موجودة، نوع `boot`، اسم سيئ؛ حظر `svchost`، برنامج بلا مسار؛ قطع اتصال خدمة وعنوان مشوَّه وIPv6 وPID 4؛ `startupSet` لعنصر HKLM غير موجود أو بمسار)؛ `sys.serviceDependents` لـ `RpcSs`؛ المهام المجدولة (20 مهمة في 77 ms)؛ `canClose` لاتصال loopback يفتحه الفحص (27 من 86 اتصالاً يُعرض قطعها)؛ مفتاح DNS (مفعّل افتراضياً، مغلقاً لا أسماء، ثم إعادته)؛ **الحذف والاسترجاع طرفاً لطرف** على قيمة `ResourceLensTest-<guid>` من نوع `ExpandString` تحت `HKCU\…\Run` (معطّلة) واختصار وهمي في مجلد بدء التشغيل: ظهورهما، الحذف، اختفاؤهما مع قيمة `StartupApproved`، رفض الاسترجاع فوق قيمة موجودة وبقاؤها كما هي، الاسترجاع بالنوع والنص نفسيهما وحالة «معطّل» نفسها، والاختصار بايتاً ببايت، ثم رفض أربعة مدخلات معدَّلة يدوياً في المخزن (مسار `..\`، مصدر `hklm`، اسم ResourceLens، `C:x.lnk`)؛ ثم إزالة العنصرين (تحقّقتُ بعدها بـ `reg query` و`ls`: لا شيء باسم `ResourceLensTest` في `Run` ولا `StartupApproved` ولا مجلد بدء التشغيل). الصفحات: التبويبات الثلاثة وتصدير تبويب المهام، قائمتا التصفية (6 و5 خيارات) والتصفية فعلاً، قائمة نوع البدء، CSV الخدمات يحمل نوع البدء نصاً بلا الزر، مفتاح DNS، و«قطع الاتصال» في قائمة صف TCP.
+3. **`--selftest`** — مع `RESOURCELENS_DATADIR` خاص: رمز 0 في 21 ثانية، `RESULT OK`؛ المجموعة الجديدة `phase 5 helper operations: ok (86 checks passed)`: العمليات الخمس معروفة ولا عملية حذف/قتل؛ 33 رفضاً نصياً (11) في **أبناء حقيقيين** (نوع `boot`/`system`/`Disabled`/`4`، مسار نسبي أو شبكي أو `%` أو `.dll` أو مسافة طرفية، `hkcu` لـ `startup.set`، IPv6، `127.1`، أصفار بادئة، المنفذ 0 و65536، PID ‏4 و`0x10` و`-5`، مستمع)؛ التوقف عند الرفع (12) لكل عملية، ومنها ابن بـ ShellExecute بخمسة معاملات؛ تشغيلات جافة: `RpcSs`/`mpssvc`/`wuauserv` ← 13، خدمة مفقودة ← 14، حظر `svchost`/`lsass` ← 13، برنامج مفقود ← 14، `notepad` ← 0، `startup.set` لمفقود ← 14 ومع `..\` أو `C:` ← 11؛ اتصال loopback للاختبار نفسه ← 0، تحت PID آخر ← 14، واتصال خدمة حقيقي ← 13؛ القاعدة نفسها على حقائق مصطنعة (15 فحصاً)؛ الخدمات المعتمِدة على `RpcSs`؛ وقراءة المهام المجدولة. `--selftest-admin`: «غير مُتحقَّق» (القسم 4).
+4. **الكلفة** — لم يُشغَّل `--bench`: مسار التسجيل (`Collector`، `Store`، `OnSample` للوحدات) لم يُمَس. ما أُضيف يعمل فقط عند طلب الصفحة: `canClose` يقرأ رمز كل PID مرة لكل طلب `network.connections` (صفحة الشبكة مفتوحة، كل ثانيتين)، و`ModSys` بلا `OnSample`.
+5. **الترقية من 1.4.2** — سكربت Python (`sqlite3` للقراءة) على نسخة جديدة من `%TEMP%\rl-baseline-data`: البناء الجديد بـ `--background` ‏25 ثانية ثم `--exit` (مع المتغير). الصفوف قبل ← بعد: `sys` 36,510 ← 36,515؛ `proc` 992,406 ← 992,544؛ `iproc` 1,614,717 ← 1,614,936؛ `inst` 6,472 ← 6,511؛ `names` 448 و`strings` 402 و`events` 48 كما هي؛ نسخة احتياطية `history.backup-v4-…db` قبل الترقية إلى المخطط 5. الإعدادات: 32 مفتاحاً قبل، 31 منها كما هي، والمفقود `autostartElevated` (أُزيل في 1.5.0)، و`reverseDns` بين الجديدة. رمز `--exit` كان 1 لأنه ينتظر 30 ثانية كل نسخ ResourceLens ومنها النسخة المثبتة العاملة (لم تُمَس)؛ نسخة الاختبار نفسها خرجت بالرمز 0. حُذفت النسخة.
+6. **الوثائق** — `TASKS.md` (ت5.1–ت5.12 مُعلَّمة بالإثبات)، هذا القسم، `CHANGELOG.md` و`CHANGELOG.ar.md` تحت «1.6.0 (unreleased)»، `README.md`/`README.en.md` (صلاحيات المسؤول، والخصوصية لـ س3 ومخزن المحذوفات)، `ARCHITECTURE.md` (جدول المساعد والقسم 16 «كما بُني»)، `docs/DEVELOPMENT.md` (جدول الملفات و`--selftest-admin`).
+
+### 3. طريقة قراءة المهام المجدولة ودليلها (ت5.4)
+
+- **الطريقة:** COM ‏`Schedule.Service` بربط متأخر عبر `IDispatch` (`Type.GetTypeFromProgID` + `Activator.CreateInstance` + `Type.InvokeMember`)، وهي الآلية نفسها التي يستعملها `StartupApps.ResolveShortcut` مع `WScript.Shell` منذ 1.4.x. لا حزمة جديدة، ولا `dynamic`، ولا أنواع interop مولَّدة. البناء يُبقي `BuiltInComInteropSupport=true` مع `TrimMode=full`. رُفض `schtasks /query /xml` لأن نصوصه وتواريخه تتبع لغة العرض، ولأنه أبطأ (عملية لكل استعلام).
+- **الدليل من البناء المقلَّم نفسه** (`publish\ResourceLens.exe` الناتج عن `build-setup.ps1`، 0 تحذيرات تقليم `IL2xxx`): `--check` في الإصدار المقلَّم: `sys.tasks` ‏`ok:true`، ‏20 مهمة في 77 ms، أُعيد أول فعل لكل الـ 20 ومشغّلات 16 منها، و0 من `\Microsoft`؛ وتبويب الصفحة رُسم وصُدِّر. و`--selftest` (البناء نفسه) قرأها أيضاً (`scheduled tasks are read`).
+- حدود: مهام حسابات أخرى أو مهام لا يسمح Windows بقراءتها لا تظهر (الصفحة تقول ذلك)؛ أول فعل `Exec` فقط يُعرض.
+
+### 4. «غير مُتحقَّق»، وأمر المستخدم
+
+| البند | لماذا |
+|---|---|
+| التنفيذ الفعلي لكل عمليات المساعد الجديدة مرفوعاً (`service.starttype`، `firewall.block`/`unblock`، `startup.set`، `tcp.close`) | يحتاج رفعاً؛ القيد يمنع طلب UAC. مُختبر بلا رفع: الرفض النصي (11) والتوقف عند الرفع (12) في أبناء حقيقيين، والتشغيل الجاف (13/14/0) |
+| مسار الواجهة مع طلب UAC (تغيير نوع البدء، الحظر، تبديل عنصر HKLM، قطع الاتصال) وإلغاء الطلب | يحتاج إنساناً يجيب الطلب |
+| رفض `tcp.close` بالرمز 16 عند الرفع بحساب مسؤول آخر | لا حساب ثانٍ على الجهاز؛ القاعدة نفسها (`SameUserOnly`) مختبرة منذ المرحلة 1 لـ `autostart.unregister` |
+| تغيير نوع البدء لخدمة يعمل مضيفها ولا يقرؤه التطبيق غير المرفوع (`Deferred`) | يحكم المساعد المرفوع وحده بعد قراءة المضيف |
+| المهام المجدولة على جهاز فيه مهام كثيرة (حد 1000) أو مجلدات محظورة | على هذا الجهاز 20 مهمة |
+
+**الأمر للمستخدم** (نافذة PowerShell **مرفوعة**؛ مجلد بيانات خاص؛ يعيد كل شيء كما كان):
+
+```powershell
+$exe = "C:\Users\saeed\OneDrive\مشاريع برمجية\31- ResourceLens\.claude\worktrees\agent-a775ee98f924df0a3\publish\ResourceLens.exe"
+$env:RESOURCELENS_DATADIR = "$env:TEMP\rl-admin-test"; New-Item -ItemType Directory -Force $env:RESOURCELENS_DATADIR | Out-Null
+(Start-Process $exe -ArgumentList '--selftest-admin','--test-service=wmiApSrv' -Wait -PassThru).ExitCode
+Get-Content "$env:TEMP\resourcelens-selftest-admin.txt"
+Remove-Item -Recurse -Force $env:RESOURCELENS_DATADIR
+```
+
+المتوقع: `0` و`RESULT OK`، ومجموعة `phase 5 helper operations (elevated): ok`. ما يفعله (ويعيده): نوع بدء `wmiApSrv` يُغيَّر إلى يدوي ثم تلقائي مؤجل ثم تلقائي ثم معطّل ثم يدوي، ثم يُعاد كما كان بالتأجيل نفسه (في `finally`)؛ قاعدتا حظر لـ `finger.exe` (أو `tracert`/`pathping` إن كان محظوراً) ثم إزالتهما؛ قيمة وهمية `ResourceLensTest-<guid>` تحت `HKLM\…\Run` واختصار وهمي في مجلد بدء التشغيل لكل المستخدمين (يشيران إلى برنامج غير موجود) يُبدَّلان ثم يُحذفان مع قيم `StartupApproved`؛ اتصال loopback يفتحه الاختبار نفسه ثم يقطعه؛ ورفض قطع اتصال خدمة. بدون `--test-service` يُتخطّى نوع البدء فقط.
+
+### 5. القرارات والقواعد (للمراجعة)
+
+- **قاعدة ملكية الاتصال (ت5.9):** يُقطع الاتصال فقط إن كان (1) المساعد يعمل بحساب مستخدم سطح المكتب (`ElevatedHelper.IsDesktopUser`، وإلا 16: موافقة UAC بكلمة مرور مسؤول آخر لا تقطع اتصالات أي من الحسابين)، و(2) الصف موجوداً الآن في جدول TCP لـ IPv4 بالعناوين والمنافذ والـ PID نفسها وليس مستمعاً (وإلا 14)، و(3) **SID مستخدم رمز العملية المالكة يساوي SID المساعد**، وجلستها جلسة المساعد وليست 0 (وإلا 13). فالخدمات وعمليات النظام وعمليات مستخدم آخر مرفوضة مهما كان اسمها. التطبيق غير المرفوع يطبّق القاعدة نفسها (SID وجلسة) ليقرر أي صف يعرض الإجراء. IPv6 غير ممكن (`SetTcpEntry` لـ IPv4 فقط).
+- **نوع البدء (ت5.6) — أضيق مما في `ARCHITECTURE.md` قبل البناء:** التصميم كان يمنع `disabled` فقط للخدمات المحمية. بُني: **لا أي تغيير** لخدمة لا يوقفها ResourceLens (محمية، أساسية، أمنية أو منتج أمني مسجَّل، تحديث/نسخ احتياطي/وقت، مضيف غير مُتحقَّق منه أو حرج، لا تقبل الإيقاف)، لأن «يدوي» أو «مؤجل» لـ `RpcSs` مثلاً يكسر الإقلاع كالتعطيل. القوائم نفسها دون توسيع (س21). خدمات الوصول عن بُعد: لا تُجعل تبدأ أسهل، ويبقى جعلها يدوية أو معطّلة ممكناً. على هذا الجهاز: 210 من 297 خدمة يُعرض لها التغيير بلا رفع.
+- **`startupSet` لا `sys.startupSet`:** أُبقي الاسم القديم (الواجهة و`--check` السابق يستعملانه) ووُجِّه إلى المساعد لمصادر HKLM؛ انحراف تسمية عن جدول `ARCHITECTURE.md` القسم 16 (حُدِّث الجدول).
+- **مكان مفتاح DNS:** في «إعدادات الشبكة» بصفحة الشبكة لا في صفحة «الإعدادات»، لأن بطاقة الخصوصية في `ui/safety.js` تعدّلها المرحلة 7؛ الإعداد نفسه في `AppSettings` (يُحفظ مع الإعدادات العامة).
+- **نوع البدء في الصف:** نص وزر «تغيير» يفتح قائمة بالأنواع المسموحة، بدل `<select>` في `DESIGN.md` القسم 9، لأن تصدير CSV يحذف عناصر الإدخال فتضيع القيمة. وتبويب ثالث «المحذوفة» للاسترجاع (س16).
+- **ما بقي على حاله:** لا حذف لعناصر «كل المستخدمين» (تعطيل فقط)؛ لا تعديل للمهام المجدولة؛ لا حذف خدمة ولا تغيير لمسارها أو حسابها.
+
+### 6. مشكلات واجهتها المرحلة
+
+- أول worktree كان على `d87d87f` (قبل `87fea97`)؛ توقفتُ وأبلغت، ثم أُعيد إنشاؤه على `87fea97`.
+- `sys.serviceDependents` فشل لـ `RpcSs` في أول `--check`: `OpenServiceW(SERVICE_ENUMERATE_DEPENDENTS)` مرفوض للمستخدم. صار يُحسب من `DependOnService` في السجل (متعدّياً)، وأُضيف فحص في `--selftest`.
+- أول `--check` تزامن مع `--check` لوكيل المرحلة 7 على الجهاز نفسه: فشلت فحوص عرض الثانية وأربع صور بمهلة (لا تخص هذه المرحلة؛ تسبق أجزاءها في التقرير). أُعيد التشغيل بعد انتهاء الآخر.
+
+---
+
 ## 2026-12-11 — إصلاح تشغيل المثبِّت للتطبيق، ونشر 1.5.0
 
 **الإصلاح** (`ba55748`): ‏`Installer.Launch` في `setup/Installer.cs`. إذا كان المثبِّت مرفوعاً (`WindowsPrincipal.IsInRole(Administrator)`، وهو صحيح فقط مع رمز مرفوع) وكان explorer يعمل، يطلب من `explorer.exe` تشغيل التطبيق، فيعمل بصلاحية المستخدم العادية. وإلا يشغّله مباشرة كما كان. التطبيق لا يعتمد على مجلد العمل (`CurrentDirectory` غير مستخدم إلا في `Sandbox.cs` بقيمة `AppContext.BaseDirectory`).

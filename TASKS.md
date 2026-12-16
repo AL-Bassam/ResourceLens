@@ -158,18 +158,18 @@
 
 ## المرحلة 5 — الخدمات وبدء التشغيل والشبكة (1.6.0)
 
-- [ ] ت5.1 نقل بلا تغيير سلوك: صفحة بدء التشغيل (`ui/app.js` الأسطر 1766–1790) إلى `ui/startup.js`، والخدمات (1792–1831) إلى `ui/services.js`، بـ `registerPage`. الإثبات: `--check` كما كان.
-- [ ] ت5.2 `src/ModSys.cs` (المعرّف `sys`).
-- [ ] ت5.3 م5.1 `sys.startupDelete` لمصدرَي `hkcu` و`folder` فقط (`StartupApps`، `src/TaskManager.cs` الأسطر 121–209)؛ الاسترجاع حسب س16.
-- [ ] ت5.4 م5.2 `sys.tasks`: قراءة المهام المجدولة خارج `\Microsoft\`. طريقة القراءة بلا تبعية جديدة ومع التقليم (trimming) «غير مُتحقَّق» وتُحسم أول المهمة.
-- [ ] ت5.5 م5.3 تصفية الخدمات بنوع البدء والحساب (إضافةً إلى `#svFilter` الموجود).
-- [ ] ت5.6 م5.4 عملية المساعد `service.starttype` + `sys.serviceStartType` + الواجهة.
-- [ ] ت5.7 م5.6 عملية المساعد `startup.set` وربط `startupSet` بها لمصادر HKLM (اليوم `needsAdmin`، `src/TaskManager.cs` السطر 183).
-- [ ] ت5.8 عمليتا المساعد `firewall.block`/`firewall.unblock` وربط `network.block`/`network.unblock` بهما، مع إبقاء تحقق `ModNetFirewall` (`src/ModNetFirewall.cs` الأسطر 32–69).
-- [ ] ت5.9 م5.5 عملية المساعد `tcp.close` + `sys.tcpClose` + عنصر «قطع الاتصال» في `ui/network.js`. قاعدة «نفس المستخدم» عند الرفع بحساب آخر تُحسم هنا.
-- [ ] ت5.10 مفتاح لاستعلام DNS العكسي إن قرر المستخدم (س3) (`ModNetDns`، `src/ModNetTables.cs` الأسطر 175–272).
-- [ ] ت5.11 توسيع `SelfTest.RunAdmin` للعمليات الجديدة (يشغّله المستخدم)؛ واختبارات الرفض بلا رفع في `SelfTest.Run`.
-- [ ] ت5.12 معايير الإنجاز الستة.
+- [x] ت5.1 نقل بلا تغيير سلوك: صفحة بدء التشغيل (`ui/app.js` الأسطر 1766–1790) إلى `ui/startup.js`، والخدمات (1792–1831) إلى `ui/services.js`، بـ `registerPage`. الإثبات: `--check` كما كان. **مبني** (`638b9a1`): نقل حرفي ثم الإضافات في commits لاحقة؛ `--check` يمر على الصفحتين وتصديرهما (`check ui csv startup/services: ok`).
+- [x] ت5.2 `src/ModSys.cs` (المعرّف `sys`). **مبني:** `src/ModSys.cs` (لا عيّنات ولا جداول)، مع `ModSysStartup.cs` و`ModSysTasks.cs` و`TcpClose.cs`.
+- [x] ت5.3 م5.1 `sys.startupDelete` لمصدرَي `hkcu` و`folder` فقط (`StartupApps`، `src/TaskManager.cs` الأسطر 121–209)؛ الاسترجاع حسب س16. **مبني:** حفظ قبل الحذف في `startup-deleted.json` (30 عنصراً، 4 MB، الملف ≤ 1 MB)، `sys.startupDeleted`/`startupRestore`/`startupForget`، تبويب «المحذوفة»؛ تحقق كامل عند كل قراءة. مُختبر طرفاً لطرف على عنصرين وهميين `ResourceLensTest-<guid>` (قيمة HKCU Run واختصار) في `--check`، ثم أُزيلا.
+- [x] ت5.4 م5.2 `sys.tasks`: قراءة المهام المجدولة خارج `\Microsoft\`. طريقة القراءة بلا تبعية جديدة ومع التقليم (trimming) «غير مُتحقَّق» وتُحسم أول المهمة. **مبني:** COM ‏`Schedule.Service` بربط متأخر (`Type.GetTypeFromProgID` + `InvokeMember`، كأسلوب `ResolveShortcut` الموجود)؛ الدليل من البناء المقلَّم: `--check` قرأ 20 مهمة في 77 ms، أفعالها كلها و16 منها بمشغّلات، ولا شيء من `\Microsoft`؛ و`--selftest` يقرأها أيضاً.
+- [x] ت5.5 م5.3 تصفية الخدمات بنوع البدء والحساب (إضافةً إلى `#svFilter` الموجود). **مبني:** قائمتان في `ui/services.js` (نوع البدء: الأربعة + إقلاع/نظام؛ الحساب: LocalSystem/LocalService/NetworkService/آخر) وعمود «الحساب».
+- [x] ت5.6 م5.4 عملية المساعد `service.starttype` + `sys.serviceStartType` + الواجهة. **مبني:** `ServicePolicy.StartTypeRefusal` و`ServiceOps.SetStartType` (`ChangeServiceConfigW` + `ChangeServiceConfig2W`)، `sys.serviceStartType`/`sys.serviceDependents`، قائمة الأنواع المسموحة لكل صف وتأكيد التعطيل بأسماء المعتمِدين. التنفيذ الفعلي «غير مُتحقَّق» حتى `--selftest-admin --test-service=…`.
+- [x] ت5.7 م5.6 عملية المساعد `startup.set` وربط `startupSet` بها لمصادر HKLM (اليوم `needsAdmin`، `src/TaskManager.cs` السطر 183). **مبني:** `startup.set` يكتب `StartupApproved` فقط لعنصر موجود؛ `startupSet` (الاسم القديم) يوجّه مصادر HKLM إليه، والمفتاح صار متاحاً بلا مدير مع درع. التنفيذ الفعلي «غير مُتحقَّق» حتى `--selftest-admin`.
+- [x] ت5.8 عمليتا المساعد `firewall.block`/`firewall.unblock` وربط `network.block`/`network.unblock` بهما، مع إبقاء تحقق `ModNetFirewall` (`src/ModNetFirewall.cs` الأسطر 32–69). **مبني:** `firewall.block`/`firewall.unblock` فوق `ModNetFirewall.Block`/`Unblock` كما هما، مع تحقق نصي جديد؛ `network.block`/`unblock` عبر `ElevatedClient`، والواجهة لم تعد تشترط تشغيل البرنامج كمسؤول. التنفيذ الفعلي «غير مُتحقَّق» حتى `--selftest-admin`.
+- [x] ت5.9 م5.5 عملية المساعد `tcp.close` + `sys.tcpClose` + عنصر «قطع الاتصال» في `ui/network.js`. قاعدة «نفس المستخدم» عند الرفع بحساب آخر تُحسم هنا. **مبني:** القاعدة: مالك الاتصال عملية بحساب المساعد نفسه (SID) في جلسته نفسها غير الصفرية، والمساعد لمستخدم سطح المكتب فقط (16)؛ وإلا 13. IPv4 فقط. `canClose` في `network.connections`؛ «قطع الاتصال» في قائمة الصف. التنفيذ الفعلي «غير مُتحقَّق» حتى `--selftest-admin`؛ حالة الحساب الآخر «غير مُتحقَّق» (لا حساب ثانٍ).
+- [x] ت5.10 مفتاح لاستعلام DNS العكسي إن قرر المستخدم (س3) (`ModNetDns`، `src/ModNetTables.cs` الأسطر 175–272). **مبني (قرار س3):** `AppSettings.ReverseDns` (افتراضياً مفعّل، `src/AppSettingsSys.cs`) ومفتاح في «إعدادات الشبكة»؛ مغلقاً لا يُطلب أي بحث. موثَّق في `README.md` و`README.en.md` (الخصوصية).
+- [x] ت5.11 توسيع `SelfTest.RunAdmin` للعمليات الجديدة (يشغّله المستخدم)؛ واختبارات الرفض بلا رفع في `SelfTest.Run`. **مبني:** `SelfTestSys.cs`: `CheckSys` (86 فحصاً بلا رفع) و`CheckSysElevated` (يُعيد كل شيء كما كان). `--selftest-admin` نفسه «غير مُتحقَّق» (يشغّله المستخدم؛ الأمر في `PROGRESS.md`).
+- [x] ت5.12 معايير الإنجاز الستة. النتائج في `PROGRESS.md` (المرحلة 5).
 
 ## المرحلة 6 — صحة الأقراص (1.6.0)
 

@@ -29,7 +29,7 @@ For day-to-day work, `dotnet build` produces a Debug build in `bin\Debug`.
 | `--selftest` | Compares the native readers (processes, memory, CPU) with .NET's own APIs; checks input validation, the recording pause, the elevated helper without elevation (refusals and dry runs only, nothing is started or stopped) and the history backup before a schema change (on a made-up database in `%TEMP%`). |
 | `--bench` | Measures the cost of each sampling component. |
 | `--probe-sensors [--acpi=on\|off]` | Lists the sensor sources and GPU adapters found, with three readings, in `%TEMP%\resourcelens-sensors.txt`. Says whether the PC has a battery and whether the ACPI thermal zone is read. |
-| `--selftest-admin [--test-service=<name>]` | Tests per-process network (ETW) and the elevated helper; needs administrator rights. A real service is started or stopped only when one is named, and is put back as it was. It never creates or removes a logon task: an old elevated logon task left by 1.4.x is only read, and its removal is run as a dry run. The report goes to `%TEMP%\resourcelens-selftest-admin.txt` only, as a new file (not through a link or junction). |
+| `--selftest-admin [--test-service=<name>]` | Tests per-process network (ETW) and the elevated helper; needs administrator rights. A real service is started or stopped, and its startup type changed and restored, only when one is named. The phase 5 operations run for real on targets the test makes itself (a made-up HKLM Run value and all-users shortcut, a firewall rule for finger/tracert/pathping, a loopback connection of its own) and everything is put back. It never creates or removes a logon task: an old elevated logon task left by 1.4.x is only read, and its removal is run as a dry run. The report goes to `%TEMP%\resourcelens-selftest-admin.txt` only, as a new file (not through a link or junction). |
 | `--startup-trace=<file>` | Writes when each startup step finished (milliseconds since the process started). |
 | `--exit` | Asks the running copy to shut down cleanly (used by the installer). Waits for every `ResourceLens` process to end, including ones in other data folders. |
 | `--uninstall [--quiet]` | What *Installed apps* runs. |
@@ -88,6 +88,7 @@ Combine it with `--check` to see how every page behaves without those readings.
 | `src/Exporter.cs`, `src/SystemInfo.cs` | The AI-ready JSON report and CSV |
 | `src/PerfMonitor.cs`, `src/HardwareInfo.cs` | The Performance page: 1-second samples, hardware details |
 | `src/TaskManager.cs` | End task, priority, startup apps, services |
+| `src/ModSys*.cs`, `src/TcpClose.cs`, `ui/startup.js`, `ui/services.js`, `ui/sys.css` | Services, startup and network management: deleting and restoring the user's own startup items, scheduled tasks (read-only), service start types, closing a TCP connection |
 | `src/Features.cs` | Add-on modules: each one registers itself, receives every sample and keeps its data in `features.db` |
 | `src/ModNet*.cs`, `ui/network.*` | Network monitor: live connections, usage, first-connection alerts, firewall blocking |
 | `src/ModRules*.cs`, `ui/rules.*` | Process control: rules, ProBalance, power plans |
