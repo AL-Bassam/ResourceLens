@@ -86,6 +86,9 @@ internal static partial class SelfTest
         c.Code("dry: missing service", Dry("service.starttype", NoSuchService, "manual"), ElevatedHelper.Gone);
         ServiceOps.SetStartType("RpcSs", "disabled", dryRun: true, out string? why);
         c.That("dry: the reason is given", why == "critical", why);
+        var deps = ServiceOps.Dependents("RpcSs");
+        c.That("dependents of RpcSs are found without rights on its handle", deps is { Count: > 0 }, deps is null ? "null" : "none");
+        c.That("dependents of a missing service: unknown", ServiceOps.Dependents(NoSuchService) is null);
         string sys32 = Environment.GetFolderPath(Environment.SpecialFolder.System);
         c.Code("dry: blocking svchost is refused", Dry("firewall.block", Path.Combine(sys32, "svchost.exe")), ElevatedHelper.Protected);
         c.Code("dry: blocking lsass is refused", Dry("firewall.block", Path.Combine(sys32, "lsass.exe")), ElevatedHelper.Protected);

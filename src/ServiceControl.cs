@@ -379,10 +379,7 @@ internal static unsafe class ServiceOps
     [DllImport("advapi32.dll", SetLastError = true)]
     static extern bool ChangeServiceConfig2W(IntPtr svc, int level, void* info);
 
-    [DllImport("advapi32.dll", SetLastError = true)]
-    static extern bool EnumDependentServicesW(IntPtr svc, uint state, IntPtr buf, int size, out int needed, out int count);
-
-    const uint SERVICE_CHANGE_CONFIG = 0x2, SERVICE_ENUMERATE_DEPENDENTS = 0x8, SERVICE_NO_CHANGE = 0xFFFFFFFF;
+    const uint SERVICE_CHANGE_CONFIG = 0x2, SERVICE_NO_CHANGE = 0xFFFFFFFF;
     const int SERVICE_CONFIG_DELAYED_AUTO_START_INFO = 3;
 
     /// <summary>The service control manager's own spelling of <paramref name="requested"/>, or null.</summary>
@@ -459,41 +456,38 @@ internal static unsafe class ServiceOps
         finally { CloseServiceHandle(scm); }
     }
 
-    /// <summary>The display names of the services that depend on this one (for the "disable" confirmation); null = unknown.</summary>
+    /// <summary>
+    /// The display names of the services that depend on this one, directly or through others (for the "disable"
+    /// confirmation); null = unknown. Read from each listed service's DependOnService value, which every user may read
+    /// (EnumDependentServices needs a right on the service handle that core services do not grant to users).
+    /// </summary>
     public static List<string>? Dependents(string requested)
     {
         if (!ServicePolicy.NameLooksValid(requested)) return null;
-        IntPtr scm = OpenSCManagerW(null, null, SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE);
-        if (scm == IntPtr.Zero) return null;
-        try
+        var all = Enumerate();
+        if (all is null) return null;
+        string? name = all.FirstOrDefault(x => string.Equals(x.Name, requested, StringComparison.OrdinalIgnoreCase)).Name;
+        if (name is null) return null;
+        var dependsOn = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in all)
         {
-            string? name = FindName(scm, requested, out _);
-            if (name is null) return null;
-            IntPtr svc = OpenServiceW(scm, name, SERVICE_ENUMERATE_DEPENDENTS);
-            if (svc == IntPtr.Zero) return null;
             try
             {
-                EnumDependentServicesW(svc, 3 /* SERVICE_STATE_ALL */, IntPtr.Zero, 0, out int needed, out _);
-                var list = new List<string>();
-                if (needed <= 0) return list;
-                IntPtr buf = Marshal.AllocHGlobal(needed);
-                try
-                {
-                    if (!EnumDependentServicesW(svc, 3, buf, needed, out _, out int count)) return null;
-                    int stride = (IntPtr.Size * 2 + 28 + IntPtr.Size - 1) & ~(IntPtr.Size - 1); // ENUM_SERVICE_STATUSW: two pointers + SERVICE_STATUS (28), padded
-                    for (int i = 0; i < count && list.Count < 50; i++)
-                    {
-                        IntPtr e = buf + i * stride;
-                        string n = Marshal.PtrToStringUni(Marshal.ReadIntPtr(e)) ?? "";
-                        list.Add(Marshal.PtrToStringUni(Marshal.ReadIntPtr(e, IntPtr.Size)) ?? n);
-                    }
-                }
-                finally { Marshal.FreeHGlobal(buf); }
-                return list;
+                using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{s.Name}");
+                if (k?.GetValue("DependOnService") is string[] d && d.Length > 0) dependsOn[s.Name] = d;
             }
-            finally { CloseServiceHandle(svc); }
+            catch { }
         }
-        finally { CloseServiceHandle(scm); }
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var queue = new Queue<string>([name]);
+        while (queue.Count > 0 && found.Count < 200)
+        {
+            string cur = queue.Dequeue();
+            foreach (var (svc, deps) in dependsOn)
+                if (!found.Contains(svc) && deps.Contains(cur, StringComparer.OrdinalIgnoreCase)) { found.Add(svc); queue.Enqueue(svc); }
+        }
+        return all.Where(x => found.Contains(x.Name)).Select(x => string.IsNullOrEmpty(x.Display) ? x.Name : x.Display)
+            .OrderBy(x => x, StringComparer.CurrentCultureIgnoreCase).Take(50).ToList();
     }
 
     /// <summary>
