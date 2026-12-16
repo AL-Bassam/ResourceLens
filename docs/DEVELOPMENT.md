@@ -91,6 +91,7 @@ Combine it with `--check` to see how every page behaves without those readings.
 | `src/PerfMonitor.cs`, `src/HardwareInfo.cs` | The Performance page: 1-second samples, hardware details |
 | `src/TaskManager.cs` | End task, priority, startup apps, services |
 | `src/ModSys*.cs`, `src/TcpClose.cs`, `ui/startup.js`, `ui/services.js`, `ui/sys.css` | Services, startup and network management: deleting and restoring the user's own startup items, scheduled tasks (read-only), service start types, closing a TCP connection |
+| `src/ModDisk*.cs`, `ui/disk.*` | Disk health (on request only): the driver rule (`DiskDriverFilter`), the one class that queries a disk (`DiskIo`, read-only NVMe log 02h / ATA SMART), the parsers, and the Disks page |
 | `src/Features.cs` | Add-on modules: each one registers itself, receives every sample and keeps its data in `features.db` |
 | `src/ModNet*.cs`, `ui/network.*` | Network monitor: live connections, usage, first-connection alerts, firewall blocking |
 | `src/ModRules*.cs`, `ui/rules.*` | Process control: rules, ProBalance, power plans |
@@ -105,8 +106,8 @@ Combine it with `--check` to see how every page behaves without those readings.
 | `src/RecordingPause.cs` | Pausing the recording (15 minutes, 1 hour, until restart, until resumed) |
 | `src/StartupTrace.cs` | Startup timing marks (`--startup-trace`) |
 | `ui/safety.*` | Pause control, privacy card, ACPI choice and notice, history backups, protected services |
-| `src/AppCheck.cs`, `src/AppCheckMcp.cs` | The `--check` release check |
-| `src/SelfTest.cs`, `src/SelfTestSafety.cs`, `src/SelfTestMcp.cs` | `--selftest` (the MCP part starts `--mcp` as a child on a copy of `history.db` and runs the leak check), `--selftest-admin`, `--bench`, `--probe-sensors` |
+| `src/AppCheck.cs`, `src/AppCheckMcp.cs`, `src/AppCheckDisk.cs` | The `--check` release check |
+| `src/SelfTest.cs`, `src/SelfTestSafety.cs`, `src/SelfTestMcp.cs`, `src/SelfTestDisk.cs` | `--selftest` (the MCP part starts `--mcp` as a child on a copy of `history.db` and runs the leak check; the disk part tests the driver rule and the parsers on made-up values and reads the health of the disks the rule allows), `--selftest-admin`, `--bench`, `--probe-sensors` |
 | `setup/` | The installer |
 | `ui/` | The dashboard: HTML/CSS/JS, ECharts and the IBM Plex Sans Arabic font, all local |
 

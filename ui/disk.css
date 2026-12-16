@@ -1,0 +1,31 @@
+/* Phase 6: the Disks page (disk.js). */
+.dk-note { margin-top: 0; }
+.dk-card { display: flex; flex-direction: column; gap: 10px; }
+.dk-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.dk-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.dk-title > svg { width: 30px; height: 30px; flex: none; color: var(--c-disk-r); }
+.dk-title b { font-size: 15px; overflow-wrap: anywhere; }
+.dk-title .muted { font-size: 12px; }
+.dk-actions { display: flex; align-items: center; gap: 10px; }
+.dk-actions .btn:disabled { opacity: .55; cursor: wait; }
+.dk-verdict { font-size: 12.5px; padding: 3px 12px; }
+.dk-kv { margin-top: 0; }
+.dk-kv .path { font-size: 12px; }
+.dk-card > .note { margin-top: 0; }
+.dk-vline { font-size: 13px; font-weight: 600; }
+.dk-vline.dk-good { color: var(--good); }
+.dk-vline.dk-warn { color: var(--warn); }
+.dk-vline.dk-bad { color: var(--bad); }
+.dk-bits ul { margin: 6px 0 0; padding-inline-start: 18px; }
+/* .mini span (app.css) is the tile's label; the numbers inside the value are spans too and keep the value's look */
+.dk-kpis .mini b { display: block; margin-top: 2px; }
+.dk-kpis .mini b .num { display: inline; font-size: inherit; color: inherit; }
+.dk-unit { font-size: 12px; font-weight: 400; color: var(--muted); }
+.dk-sub { display: block; margin-top: 2px; font-size: 11px; font-weight: 400; color: var(--muted); }.dk-warn-text { color: var(--warn); }
+.dk-bad-text { color: var(--bad); }
+.dk-raw summary { cursor: pointer; color: var(--text-2); font-size: 12.5px; font-weight: 600; user-select: none; }
+.dk-raw summary:hover { color: var(--text); }
+.dk-raw .table-wrap { max-height: none; margin-top: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.dk-raw tr.dk-failing td { background: color-mix(in srgb, var(--bad) 8%, transparent); }
+.dk-error .path { display: inline; margin-inline-start: 6px; }
+.dk-when { font-size: 11.5px; }

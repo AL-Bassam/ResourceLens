@@ -47,7 +47,7 @@ internal static class AppCheck
         }
         catch (TimeoutException) { sb.AppendLine($"picture {Path.GetFileName(file)}: FAIL timed out"); }
     }
-    static readonly string[] Pages = { "overview", "perf", "moments", "live", "processes", "insights", "startup", "services", "network", "rules", "counters", "history", "settings" };
+    static readonly string[] Pages = { "overview", "perf", "disk", "moments", "live", "processes", "insights", "startup", "services", "network", "rules", "counters", "history", "settings" };
 
     public static async Task Run(TrayApp app, Api api, CoreWebView2 core, Action exit)
     {
@@ -157,6 +157,8 @@ internal static class AppCheck
                 AppCheckMcp.RunApi(app, Call, Expect, sb);
                 // ---- phase 5: services, startup and network management (refusals only: no Windows prompt)
                 AppCheckSys.RunApi(app, Call, Expect, sb);
+                // ---- phase 6: disk health (refusals, and the read-only query on disks the driver rule allows)
+                AppCheckDisk.RunApi(Call, Expect, sb);
                 // estimate first, so the report shows it next to the real sizes below
                 try { sb.AppendLine($"export estimate: {JsonSerializer.Serialize(new Exporter(app.Store, app.Queries, app.Settings).Estimate(from, now, false))}"); }
                 catch (Exception ex) { sb.AppendLine($"export estimate: FAIL {ex.Message}"); }
@@ -218,6 +220,7 @@ internal static class AppCheck
             await AppCheckBg.Run(core, sb, dir);
             await AppCheckMcp.Run(core, sb, dir);
             await AppCheckSys.Run(core, sb, dir);
+            await AppCheckDisk.Run(core, sb, dir);
             // gaming overlay: show it, photograph its corner of the screen, hide it again
             if (!app.Settings.OverlayEnabled) app.ToggleOverlay();
             await Task.Delay(3000);
