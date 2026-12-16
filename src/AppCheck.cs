@@ -153,6 +153,8 @@ internal static class AppCheck
                 AppCheckHistory.Run(app, Call, Expect, sb, dir);
                 // ---- phase 4: shortcut, widget, tray icon
                 AppCheckBg.RunApi(app, Call, Expect, sb, dir);
+                // ---- phase 5: services, startup and network management (refusals only: no Windows prompt)
+                AppCheckSys.RunApi(app, Call, Expect, sb);
                 // estimate first, so the report shows it next to the real sizes below
                 try { sb.AppendLine($"export estimate: {JsonSerializer.Serialize(new Exporter(app.Store, app.Queries, app.Settings).Estimate(from, now, false))}"); }
                 catch (Exception ex) { sb.AppendLine($"export estimate: FAIL {ex.Message}"); }
@@ -212,6 +214,7 @@ internal static class AppCheck
             await AppCheckProcUi.Run(core, sb, dir);
             await AppCheckHistory.RunUi(core, sb, dir);
             await AppCheckBg.Run(core, sb, dir);
+            await AppCheckSys.Run(core, sb, dir);
             // gaming overlay: show it, photograph its corner of the screen, hide it again
             if (!app.Settings.OverlayEnabled) app.ToggleOverlay();
             await Task.Delay(3000);

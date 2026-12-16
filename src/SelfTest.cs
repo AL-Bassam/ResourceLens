@@ -140,6 +140,7 @@ internal static partial class SelfTest
                 }
             }
             ok &= CheckHelperElevated(sb, args.FirstOrDefault(a => a.StartsWith("--test-service="))?["--test-service=".Length..]);
+            ok &= CheckSysElevated(sb, args);
         }
         catch (Exception ex) { sb.AppendLine("EXCEPTION " + ex); ok = false; }
         sb.AppendLine(ok ? "RESULT OK" : "RESULT FAIL");
@@ -205,6 +206,8 @@ internal static partial class SelfTest
             ok &= CheckHistory(sb);
             // Phase 4: background and UI (shortcut text, settings limits, CSV writer, tray icon pictures and handles)
             ok &= CheckBackground(sb);
+            // Phase 5: the new helper operations (refusals, elevation, dry runs) and the rules behind them
+            ok &= CheckSys(sb);
         }
         catch (Exception ex) { sb.AppendLine("EXCEPTION " + ex); ok = false; }
         sb.AppendLine(ok ? "RESULT OK" : "RESULT FAIL");
