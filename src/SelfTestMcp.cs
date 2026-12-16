@@ -183,8 +183,10 @@ internal static partial class SelfTest
                 {
                     McpSql(keeper, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0");
                     long boot = McpScalar(keeper, "SELECT COALESCE(MAX(boot), 1) FROM sys");
+                    // newer than any sample already in the copy (a data folder the app just recorded into has rows up to now)
+                    long liveTs = Math.Max(now - 50_000, McpScalar(keeper, "SELECT COALESCE(MAX(ts), 0) FROM sys") + 5000);
                     McpSql(keeper, "INSERT OR REPLACE INTO sys(ts, dt, boot, cpu, cpu_max, mem_used, mem_max, mem_total, procs) VALUES($ts, 5000, $b, 77.7, 77.7, 8000000000, 8000000000, 16000000000, 90)",
-                        ("$ts", now - 50_000), ("$b", boot));
+                        ("$ts", liveTs), ("$b", boot));
                     string namesLive = McpNames(dir), hashLive = McpHash(Path.Combine(dir, "history.db"));
                     using (var child = new McpChild(dir))
                     {
