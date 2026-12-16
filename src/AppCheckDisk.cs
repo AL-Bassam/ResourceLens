@@ -133,7 +133,7 @@ internal static class AppCheckDisk
             await Task.Delay(800);
             await core.ExecuteScriptAsync("showPage('disk')");
             await Task.Delay(1500);
-            await Step("vendor driver: a note naming it, no button; SATA without admin: a note, no button; a failure: its reason and a retry button",
+            await Step("vendor driver: a note naming it, no button; SATA without admin: a note, no button; a read that timed out: its reason and a retry button",
                 "JSON.stringify((() => { const c = (n) => document.querySelector(`#page-disk .dk-card[data-disk=\"${n}\"]`);" +
                 " return { v: c(7).querySelector('.note').textContent, vb: !!c(7).querySelector('[data-dk-read]'), s: c(8).querySelector('.note').textContent, sb: !!c(8).querySelector('[data-dk-read]')," +
                 " f: c(9).querySelector('.dk-error')?.textContent || '', fb: c(9).querySelector('[data-dk-read]')?.textContent || '' }; })())",

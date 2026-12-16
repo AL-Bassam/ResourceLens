@@ -41,7 +41,7 @@
     'dk.k.cycles': 'مرات التشغيل', 'dk.k.written': 'البيانات المكتوبة', 'dk.k.readData': 'البيانات المقروءة',
     'dk.k.unsafe': 'إيقاف غير آمن', 'dk.k.media': 'أخطاء الوسائط', 'dk.k.errlog': 'سجلات الأخطاء',
     'dk.k.realloc': 'قطاعات مُعاد تخصيصها', 'dk.k.pending': 'قطاعات معلّقة', 'dk.k.uncorrectable': 'قطاعات غير قابلة للتصحيح',
-    'dk.spareOf': 'الحد الأدنى {t}', 'dk.u.hours': 'ساعة', 'dk.u.min': 'دقيقة', 'dk.u.times': 'مرة',
+    'dk.spareOf': 'الحد الأدنى', 'dk.u.hours': 'ساعة', 'dk.u.min': 'دقيقة', 'dk.u.times': 'مرة',
     'dk.cw.title': 'تحذيرات حرجة من القرص:',
     'dk.cw.0': 'المساحة الاحتياطية تحت حدّها الأدنى', 'dk.cw.1': 'الحرارة تجاوزت حدّها',
     'dk.cw.2': 'تراجعت موثوقية القرص (أخطاء وسائط أو أخطاء داخلية)', 'dk.cw.3': 'القرص في وضع القراءة فقط',
@@ -94,7 +94,7 @@
     'dk.k.cycles': 'Power cycles', 'dk.k.written': 'Data written', 'dk.k.readData': 'Data read',
     'dk.k.unsafe': 'Unsafe shutdowns', 'dk.k.media': 'Media errors', 'dk.k.errlog': 'Error log entries',
     'dk.k.realloc': 'Reallocated sectors', 'dk.k.pending': 'Pending sectors', 'dk.k.uncorrectable': 'Uncorrectable sectors',
-    'dk.spareOf': 'threshold {t}', 'dk.u.hours': 'h', 'dk.u.min': 'min', 'dk.u.times': '',
+    'dk.spareOf': 'threshold', 'dk.u.hours': 'h', 'dk.u.min': 'min', 'dk.u.times': '',
     'dk.cw.title': 'Critical warnings from the disk:',
     'dk.cw.0': 'Available spare below its threshold', 'dk.cw.1': 'Temperature beyond its threshold',
     'dk.cw.2': 'Reliability degraded (media or internal errors)', 'dk.cw.3': 'The disk is in read-only mode',
@@ -141,7 +141,7 @@
   let reading = null;   // disk number being read, or null
 
   const num = (v, d = 0) => N(esc(fmtNum(v, d)));
-  const withUnit = (v, unit, d = 0) => (v == null ? '—' : `${num(v, d)}${unit ? ` ${esc(unit)}` : ''}`);
+  const withUnit = (v, unit, d = 0) => (v == null ? '—' : `${num(v, d)}${unit ? ` <small class="dk-unit">${esc(unit)}</small>` : ''}`);
 
   async function load() {
     disks = await call('disk.list');
@@ -209,7 +209,7 @@
     const tiles = [
       [t('dk.k.temp'), x.temperatureC == null ? '—' : N(esc(fmtTemp(x.temperatureC))), ''],
       [t('dk.k.used'), N(esc(`${fmtNum(x.percentageUsed, 0)}%`)), x.percentageUsed >= 90 ? 'dk-warn-text' : ''],
-      [t('dk.k.spare'), `${N(esc(`${fmtNum(x.availableSpare, 0)}%`))} <small class="muted">${esc(t('dk.spareOf', { t: `${fmtNum(x.spareThreshold, 0)}%` }))}</small>`, x.availableSpare < x.spareThreshold ? 'dk-bad-text' : ''],
+      [t('dk.k.spare'), `${N(esc(`${fmtNum(x.availableSpare, 0)}%`))} <small class="dk-sub">${esc(t('dk.spareOf'))} ${N(esc(`${fmtNum(x.spareThreshold, 0)}%`))}</small>`, x.availableSpare < x.spareThreshold ? 'dk-bad-text' : ''],
       [t('dk.k.poh'), withUnit(x.powerOnHours, t('dk.u.hours')), ''],
       [t('dk.k.cycles'), withUnit(x.powerCycles, t('dk.u.times')), ''],
       [t('dk.k.written'), N(esc(fmtBytes(x.bytesWritten))), ''],

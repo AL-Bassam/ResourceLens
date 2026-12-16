@@ -17,8 +17,11 @@
 .dk-vline.dk-warn { color: var(--warn); }
 .dk-vline.dk-bad { color: var(--bad); }
 .dk-bits ul { margin: 6px 0 0; padding-inline-start: 18px; }
-.dk-kpis .mini b small { font-size: 11px; font-weight: 400; }
-.dk-warn-text { color: var(--warn); }
+/* .mini span (app.css) is the tile's label; the numbers inside the value are spans too and keep the value's look */
+.dk-kpis .mini b { display: block; margin-top: 2px; }
+.dk-kpis .mini b .num { display: inline; font-size: inherit; color: inherit; }
+.dk-unit { font-size: 12px; font-weight: 400; color: var(--muted); }
+.dk-sub { display: block; margin-top: 2px; font-size: 11px; font-weight: 400; color: var(--muted); }.dk-warn-text { color: var(--warn); }
 .dk-bad-text { color: var(--bad); }
 .dk-raw summary { cursor: pointer; color: var(--text-2); font-size: 12.5px; font-weight: 600; user-select: none; }
 .dk-raw summary:hover { color: var(--text); }
