@@ -43,8 +43,8 @@ internal readonly record struct ServiceHost(int Pid, string? Path, bool Deferred
 ///                    a running service whose host process cannot be identified (fail closed);
 ///                    services hosted in a critical system process (lsass, services, wininit…);
 ///                    services that do not accept a stop request at all;
-///   never started  — disabled services (starting one would first need its start type changed, which this phase does
-///                    not do) and services that open the PC to the network or to remote control: Windows' own by
+///   never started  — disabled services (starting one first needs its start type changed: StartTypeRefusal, below),
+///                    and services that open the PC to the network or to remote control: Windows' own by
 ///                    name, and well-known third-party remote-access / RMM agents by name prefix (best effort: a
 ///                    renamed or unknown agent is not recognised).
 /// Everything else may be controlled. A stop never cascades: a service with running dependents is reported, not forced.
@@ -158,6 +158,45 @@ internal static class ServicePolicy
         else if (host.Path is not null && CriticalHosts.Contains(System.IO.Path.GetFileName(host.Path))) stop = "critical";
         else if (state == 4 /* RUNNING */ && (controlsAccepted & 1 /* SERVICE_ACCEPT_STOP */) == 0) stop = "not-stoppable";
         return new(start, stop);
+    }
+
+    // ---- start type (phase 5: service.starttype) ----
+
+    /// <summary>The four start types ResourceLens offers, by their text; null for anything else.</summary>
+    public static (int Start, bool Delayed)? StartTypeFromText(string? text) => text switch
+    {
+        "auto" => (2, false),
+        "auto-delayed" => (2, true),
+        "manual" => (3, false),
+        "disabled" => (4, false),
+        _ => null,
+    };
+
+    /// <summary>disabled 0, manual 1, automatic 2: how readily the service runs.</summary>
+    static int Rank(int startType) => startType switch { 4 => 0, 3 => 1, _ => 2 };
+
+    /// <summary>
+    /// Why ResourceLens does not change this service's start type to <paramref name="target"/> (null = it may).
+    /// Built on <see cref="Evaluate"/>, so the same lists decide:
+    ///   never  — per-user services and drivers (as for start / stop), and services that start with the kernel
+    ///            (boot / system start: drivers' territory, shown as text only);
+    ///   never  — any service ResourceLens would not stop (protected, critical, security, servicing, unverified host,
+    ///            critical host process, not stoppable): its start type stays exactly as Windows or its product set
+    ///            it. Disabling one is stopping it at every boot, and "manual" or "delayed" can keep it from starting
+    ///            when it is needed, so no change at all is offered;
+    ///   never made to start more readily — services that open the PC to the network (manual → automatic, or
+    ///            disabled → manual / automatic); making them start less readily stays possible.
+    /// Nothing else is refused: the four offered types are the only ones the helper accepts.
+    /// </summary>
+    public static string? StartTypeRefusal(string name, uint type, uint state, uint controlsAccepted, int currentStart, int? launchProtected,
+        ServiceHost host, int targetStart)
+    {
+        var v = Evaluate(name, type, state, controlsAccepted, currentStart, launchProtected, host);
+        if (v.StartRefusal is "per-user" or "not-win32") return v.StartRefusal;
+        if (currentStart is 0 or 1) return "kernel-start";
+        if (v.StopRefusal is not null) return v.StopRefusal;
+        if (Exposes(name) && Rank(targetStart) > Rank(currentStart)) return "exposes";
+        return null;
     }
 }
 
@@ -332,6 +371,124 @@ internal static unsafe class ServiceOps
     }
 
     static int Win32(int err) => err == 0 ? ElevatedHelper.Failed : ElevatedHelper.Win32 | (err & 0xFFFF);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool ChangeServiceConfigW(IntPtr svc, uint type, uint start, uint error, string? binary, string? group, IntPtr tag,
+        string? deps, string? account, string? password, string? display);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool ChangeServiceConfig2W(IntPtr svc, int level, void* info);
+
+    const uint SERVICE_CHANGE_CONFIG = 0x2, SERVICE_NO_CHANGE = 0xFFFFFFFF;
+    const int SERVICE_CONFIG_DELAYED_AUTO_START_INFO = 3;
+
+    /// <summary>The service control manager's own spelling of <paramref name="requested"/>, or null.</summary>
+    static string? FindName(IntPtr scm, string requested, out bool listed)
+    {
+        var all = Enumerate(scm);
+        listed = all is not null;
+        if (all is null) return null;
+        foreach (var s in all)
+            if (string.Equals(s.Name, requested, StringComparison.OrdinalIgnoreCase)) return s.Name;
+        return null;
+    }
+
+    static bool Delayed(IntPtr svc)
+    {
+        int value = 0;
+        return QueryServiceConfig2W(svc, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, (byte*)&value, 4, out _) && value != 0;
+    }
+
+    /// <summary>
+    /// service.starttype: the same lookup as <see cref="Run"/> (the SCM's own list, then one handle for every fact),
+    /// then <see cref="ServicePolicy.StartTypeRefusal"/>, then (unless <paramref name="dryRun"/>) the change. The
+    /// service's binary, account, dependencies and everything else stay as they are. Never deletes anything.
+    /// </summary>
+    public static int SetStartType(string requested, string typeText, bool dryRun, out string? refusal)
+    {
+        refusal = null;
+        if (!ServicePolicy.NameLooksValid(requested) || ServicePolicy.StartTypeFromText(typeText) is not { } target) return ElevatedHelper.BadArgument;
+
+        IntPtr scm = OpenSCManagerW(null, null, SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE);
+        if (scm == IntPtr.Zero) return Win32(Marshal.GetLastWin32Error());
+        try
+        {
+            string? name = FindName(scm, requested, out bool listed);
+            if (!listed) return ElevatedHelper.Failed;
+            if (name is null) return ElevatedHelper.Gone;
+
+            uint access = SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS | (dryRun ? 0 : SERVICE_CHANGE_CONFIG);
+            IntPtr svc = OpenServiceW(scm, name, access);
+            if (svc == IntPtr.Zero)
+            {
+                int err = Marshal.GetLastWin32Error();
+                if (err == ERROR_SERVICE_DOES_NOT_EXIST) return ElevatedHelper.Gone;
+                if (dryRun && err == ERROR_ACCESS_DENIED) { refusal = "protected"; return ElevatedHelper.Protected; }
+                if (err == ERROR_ACCESS_DENIED && SetStartType(name, typeText, dryRun: true, out string? why) == ElevatedHelper.Protected)
+                { refusal = why; return ElevatedHelper.Protected; }
+                return Win32(err);
+            }
+            try
+            {
+                if (!Status(svc, out uint type, out uint state, out uint accepted, out int pid)) return Win32(Marshal.GetLastWin32Error());
+                if (!StartType(svc, out int current)) return Win32(Marshal.GetLastWin32Error());
+                bool delayed = current == 2 && Delayed(svc);
+                int? prot = LaunchProtected(svc);
+                var host = Host(pid);
+                // Disabling a running service whose process this unelevated app cannot read: the helper decides.
+                if (host.Deferred && !dryRun && target.Start == 4) return Win32(ERROR_ACCESS_DENIED);
+                refusal = ServicePolicy.StartTypeRefusal(name, type, state, accepted, current, prot, host, target.Start);
+                if (refusal is not null) return ElevatedHelper.Protected;
+                if (dryRun) return ElevatedHelper.Ok;
+                if (current == target.Start && delayed == target.Delayed) return ElevatedHelper.Ok;
+
+                if (current != target.Start && !ChangeServiceConfigW(svc, SERVICE_NO_CHANGE, (uint)target.Start, SERVICE_NO_CHANGE, null, null, IntPtr.Zero, null, null, null, null))
+                    return Win32(Marshal.GetLastWin32Error());
+                if (target.Start == 2 && delayed != target.Delayed)
+                {
+                    int flag = target.Delayed ? 1 : 0;
+                    if (!ChangeServiceConfig2W(svc, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, &flag)) return Win32(Marshal.GetLastWin32Error());
+                }
+                return ElevatedHelper.Ok;
+            }
+            finally { CloseServiceHandle(svc); }
+        }
+        finally { CloseServiceHandle(scm); }
+    }
+
+    /// <summary>
+    /// The display names of the services that depend on this one, directly or through others (for the "disable"
+    /// confirmation); null = unknown. Read from each listed service's DependOnService value, which every user may read
+    /// (EnumDependentServices needs a right on the service handle that core services do not grant to users).
+    /// </summary>
+    public static List<string>? Dependents(string requested)
+    {
+        if (!ServicePolicy.NameLooksValid(requested)) return null;
+        var all = Enumerate();
+        if (all is null) return null;
+        string? name = all.FirstOrDefault(x => string.Equals(x.Name, requested, StringComparison.OrdinalIgnoreCase)).Name;
+        if (name is null) return null;
+        var dependsOn = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in all)
+        {
+            try
+            {
+                using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{s.Name}");
+                if (k?.GetValue("DependOnService") is string[] d && d.Length > 0) dependsOn[s.Name] = d;
+            }
+            catch { }
+        }
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var queue = new Queue<string>([name]);
+        while (queue.Count > 0 && found.Count < 200)
+        {
+            string cur = queue.Dequeue();
+            foreach (var (svc, deps) in dependsOn)
+                if (!found.Contains(svc) && deps.Contains(cur, StringComparer.OrdinalIgnoreCase)) { found.Add(svc); queue.Enqueue(svc); }
+        }
+        return all.Where(x => found.Contains(x.Name)).Select(x => string.IsNullOrEmpty(x.Display) ? x.Name : x.Display)
+            .OrderBy(x => x, StringComparer.CurrentCultureIgnoreCase).Take(50).ToList();
+    }
 
     /// <summary>
     /// The process a service runs in. An image that cannot be read is "deferred" only in a process without

@@ -140,6 +140,7 @@ internal static partial class SelfTest
                 }
             }
             ok &= CheckHelperElevated(sb, args.FirstOrDefault(a => a.StartsWith("--test-service="))?["--test-service=".Length..]);
+            ok &= CheckSysElevated(sb, args);
         }
         catch (Exception ex) { sb.AppendLine("EXCEPTION " + ex); ok = false; }
         sb.AppendLine(ok ? "RESULT OK" : "RESULT FAIL");
@@ -207,6 +208,8 @@ internal static partial class SelfTest
             ok &= CheckBackground(sb);
             // Phase 7: the read-only MCP server, run as a child on a copy of the history file
             ok &= CheckMcp(sb);
+            // Phase 5: the new helper operations (refusals, elevation, dry runs) and the rules behind them
+            ok &= CheckSys(sb);
         }
         catch (Exception ex) { sb.AppendLine("EXCEPTION " + ex); ok = false; }
         sb.AppendLine(ok ? "RESULT OK" : "RESULT FAIL");

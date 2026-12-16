@@ -40,7 +40,7 @@
     'net.blockedOk': 'تم حظر {n}', 'net.allowedOk': 'أصبح {n} قادراً على الاتصال',
     'net.adminTitle': 'تحتاج صلاحيات المسؤول',
     'net.adminBody': 'تعديل قواعد جدار حماية ويندوز يتطلب تشغيل ResourceLens كمسؤول.',
-    'net.adminNote': 'البرنامج يعمل بدون صلاحيات المسؤول: لا تُسجَّل أرقام الشبكة لكل تطبيق، ولا يمكن حظر التطبيقات في جدار الحماية. باقي الصفحة يعمل كالمعتاد.',
+    'net.adminNote': 'البرنامج يعمل بدون صلاحيات المسؤول: لا تُسجَّل أرقام الشبكة لكل تطبيق. حظر تطبيق في جدار الحماية يطلب إذن المسؤول من ويندوز عند كل تغيير. باقي الصفحة يعمل كالمعتاد.',
     'net.err.access': 'تحتاج هذه العملية صلاحيات المسؤول.', 'net.err.critical': 'هذا جزء أساسي من ويندوز ولا يمكن حظره بأمان.',
     'net.err.no-path': 'تعذّر العثور على ملف التطبيق لإنشاء القاعدة.', 'net.err.failed': 'رفض ويندوز تعديل جدار الحماية.',
     'net.alertFirst': 'التنبيه عند اتصال تطبيق لأول مرة',
@@ -48,6 +48,19 @@
     'net.cap': 'حد البيانات الشهري', 'net.capHint': '0 يعني بلا حد. يصلك تنبيه عند 90% وعند 100% من الحد.',
     'net.saved': 'تم الحفظ', 'net.copyRemote': 'نسخ العنوان البعيد', 'net.copyHost': 'نسخ اسم المضيف',
     'net.searchHost': 'البحث عن هذا العنوان على الإنترنت',
+    'net.close': 'قطع الاتصال', 'net.closeTitle': 'قطع هذا الاتصال؟',
+    'net.closeBody': '{n}\n{l} ⇄ {r}\n\nيُنهي ويندوز هذا الاتصال فوراً، والتطبيق نفسه يبقى يعمل وقد يتصل من جديد. سيسألك ويندوز عن إذن المسؤول إن لزم.',
+    'net.closedOk': 'قُطع الاتصال',
+    'net.closeNo': 'قطع الاتصال متاح لاتصالات TCP (IPv4) القائمة لبرامجك أنت فقط، لا لبرامج النظام أو الخدمات أو مستخدم آخر.',
+    'net.closeNoV6': 'ويندوز لا يتيح قطع اتصالات IPv6 من خارج التطبيق.',
+    'net.elevated': 'سيسألك ويندوز عن إذن المسؤول لهذا الإجراء',
+    'net.err.protected': 'هذا الاتصال ليس لبرنامج من برامجك (أو لم يعد كذلك)، فلم يُقطع.', 'net.err.not-found': 'الاتصال لم يعد موجوداً.',
+    'net.err.uac-cancelled': 'أُلغي طلب صلاحيات المسؤول، ولم يتغير شيء.', 'net.err.busy': 'هناك طلب صلاحيات آخر ما زال مفتوحاً. أجب عنه أولاً.',
+    'net.err.invalid': 'طلب غير صالح.', 'net.err.timeout': 'لم يكتمل الطلب في الوقت المحدد.',
+    'net.err.access-denied': 'رفض ويندوز الطلب: يحتاج صلاحيات المسؤول.',
+    'net.err.other-user': 'تمت الموافقة بحساب مستخدم آخر، فرُفض الإجراء لأنه يخص حسابك أنت. استخدم حساباً له صلاحيات المسؤول.',
+    'net.rdns': 'إظهار أسماء المضيفين (البحث العكسي في DNS)',
+    'net.rdnsHint': 'يسأل خادم DNS الذي يستخدمه ويندوز عن اسم كل عنوان بعيد في جدول الاتصالات. عند إيقافه لا يُرسَل أي طلب من هذا النوع، وتظهر العناوين أرقاماً فقط.',
   });
   Object.assign(I18N.en, {
     'nav.network': 'Network', 'title.network': 'Network monitor',
@@ -88,7 +101,7 @@
     'net.blockedOk': '{n} is blocked', 'net.allowedOk': '{n} can use the network again',
     'net.adminTitle': 'Administrator rights needed',
     'net.adminBody': 'Changing Windows Firewall rules requires running ResourceLens as administrator.',
-    'net.adminNote': 'The app is not running as administrator: per-app network numbers are not recorded and apps cannot be blocked in the firewall. The rest of this page works as usual.',
+    'net.adminNote': 'The app is not running as administrator: per-app network numbers are not recorded. Blocking an app in the firewall asks Windows for administrator permission for each change. The rest of this page works as usual.',
     'net.err.access': 'This needs administrator rights.', 'net.err.critical': 'This is a core part of Windows and cannot be blocked safely.',
     'net.err.no-path': 'Could not find the app’s program file to create the rule.', 'net.err.failed': 'Windows refused to change the firewall.',
     'net.alertFirst': 'Alert when an app connects for the first time',
@@ -96,6 +109,19 @@
     'net.cap': 'Monthly data cap', 'net.capHint': '0 means no cap. You are alerted at 90% and at 100% of it.',
     'net.saved': 'Saved', 'net.copyRemote': 'Copy remote address', 'net.copyHost': 'Copy host name',
     'net.searchHost': 'Search the web for this address',
+    'net.close': 'Close connection', 'net.closeTitle': 'Close this connection?',
+    'net.closeBody': '{n}\n{l} ⇄ {r}\n\nWindows ends this connection at once; the app itself keeps running and may connect again. Windows will ask for administrator permission if needed.',
+    'net.closedOk': 'Connection closed',
+    'net.closeNo': 'Closing is offered for open TCP (IPv4) connections of your own programs only, not for system programs, services or another user’s.',
+    'net.closeNoV6': 'Windows does not let IPv6 connections be closed from outside the app.',
+    'net.elevated': 'Windows will ask for administrator permission for this action',
+    'net.err.protected': 'This connection does not belong to one of your programs (or no longer does), so it was not closed.', 'net.err.not-found': 'The connection no longer exists.',
+    'net.err.uac-cancelled': 'The administrator prompt was cancelled; nothing changed.', 'net.err.busy': 'Another permission prompt is still open. Answer it first.',
+    'net.err.invalid': 'Invalid request.', 'net.err.timeout': 'The request did not finish in time.',
+    'net.err.access-denied': 'Windows refused: this needs administrator rights.',
+    'net.err.other-user': 'The prompt was approved with another user’s account, so the action was refused: it concerns your own account. Use an account that has administrator rights.',
+    'net.rdns': 'Show host names (reverse DNS lookup)',
+    'net.rdnsHint': 'Asks the DNS server Windows uses for the name of each remote address in the connections table. When off, no such request is sent and addresses are shown as numbers only.',
   });
 
   // Mirrors the backend list: Windows itself and kernel pseudo-processes (no .exe) are never offered for blocking.
@@ -300,7 +326,9 @@
       const r = S.connList[+tr.dataset.i];
       if (!r) return;
       const items = [];
-      if (!isProtected(r.name)) items.push(blockItem(r.name, labelOf(r), r.pid), '-');
+      if (!isProtected(r.name)) items.push(blockItem(r.name, labelOf(r), r.pid));
+      if (r.proto === 'TCP' || r.proto === 'TCPv6') items.push(closeItem(r));
+      if (items.length) items.push('-');
       items.push({ label: t('pa.copyName'), run: () => copyText(labelOf(r)) });
       if (r.remote) {
         items.push({ label: t('net.copyRemote'), run: () => copyText(r.remote) });
@@ -312,12 +340,12 @@
   }
   function showMenu(x, y, items) {
     const menu = $('#ctx');
-    menu.innerHTML = items.map((m, i) => (m === '-' ? '<hr>' : `<button data-i="${i}" class="${m.cls || ''}">${esc(m.label)}</button>`)).join('');
+    menu.innerHTML = items.map((m, i) => (m === '-' ? '<hr>' : `<button data-i="${i}" class="${m.cls || ''}" ${m.disabled ? `disabled title="${esc(m.title || '')}"` : m.title ? `title="${esc(m.title)}"` : ''}>${esc(m.label)}</button>`)).join('');
     menu.classList.remove('hidden');
     const r = menu.getBoundingClientRect();
     menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - r.width - 8))}px`;
     menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - r.height - 8))}px`;
-    $$('button', menu).forEach((b) => b.addEventListener('click', () => {
+    $$('button:not([disabled])', menu).forEach((b) => b.addEventListener('click', () => {
       menu.classList.add('hidden');
       Promise.resolve(items[+b.dataset.i].run()).catch((e) => toast(e.message, 4000));
     }));
@@ -487,13 +515,8 @@
       <div class="note">${t('net.blockedNote')}</div>`;
     $$('[data-u]', el).forEach((b) => b.addEventListener('click', () => setBlocked(b.dataset.u, b.dataset.l, 0)));
   }
-  function adminDialog() {
-    confirmDialog(t('net.adminTitle'), t('net.adminBody'), t('set.restartAdmin'), false)
-      .then((ok) => { if (ok) call('restartAsAdmin').catch((e) => toast(e.message)); });
-  }
   /** Block or allow, decided from a fresh rule listing (a menu label may be older than the firewall). */
   async function setBlocked(name, label, pid) {
-    if (!state.init?.isAdmin) { adminDialog(); return; }
     await loadBlocked(false);
     const block = !isBlocked(name);
     const ok = await confirmDialog(t(block ? 'net.blockTitle' : 'net.allowTitle', { n: label }), t(block ? 'net.blockBody' : 'net.allowBody'), t(block ? 'net.block' : 'net.allow'), block);
@@ -503,6 +526,20 @@
     else toast(errText(res), 5000);
     await loadBlocked(false);
     if (S.active) loadActivity();
+  }
+  /** "Close connection": the app offers it (canClose) for IPv4 TCP connections of the user's own programs only. */
+  function closeItem(r) {
+    if (!r.canClose) return { label: t('net.close'), disabled: true, title: r.proto === 'TCPv6' ? t('net.closeNoV6') : t('net.closeNo') };
+    return { label: t('net.close'), cls: 'danger', title: state.init?.isAdmin ? '' : t('net.elevated'), run: () => closeConn(r) };
+  }
+  async function closeConn(r) {
+    const ok = await confirmDialog(t('net.closeTitle'), t('net.closeBody', { n: `${labelOf(r)} (PID ${r.pid})`, l: r.local, r: r.remote }), t('net.close'));
+    if (!ok) return;
+    const res = await call('sys.tcpClose', { localIp: r.localIp, localPort: r.localPort, remoteIp: r.remoteIp, remotePort: r.remotePort, pid: r.pid });
+    if (res?.ok) toast(t('net.closedOk'));
+    else toast(errText(res), 5000);
+    S.connSig = '';
+    loadConn();
   }
   function blockItem(name, label, pid) {
     const b = isBlocked(name);
@@ -521,6 +558,8 @@
     if (!el || !S.cfg) return;
     const c = S.cfg;
     el.innerHTML = `<h3>${t('net.settings')}</h3>
+      <div class="set-row"><div class="lbl"><b>${t('net.rdns')}</b><span>${t('net.rdnsHint')}</span></div>
+        <label class="switch"><input type="checkbox" id="netRdns" ${state.settings?.reverseDns !== false ? 'checked' : ''}><i></i></label></div>
       <div class="set-row"><div class="lbl"><b>${t('net.alertFirst')}</b><span>${t('net.alertFirstHint')}</span></div>
         <label class="switch"><input type="checkbox" id="netAlert" ${c.firstSeenAlerts ? 'checked' : ''}><i></i></label></div>
       <div class="set-row"><div class="lbl"><b>${t('net.cap')}</b><span>${t('net.capHint')}</span></div>
@@ -533,6 +572,7 @@
       } catch (e) { toast(e.message); }
     };
     $('#netAlert', el).addEventListener('change', (e) => save({ firstSeenAlerts: e.target.checked }));
+    $('#netRdns', el).addEventListener('change', (e) => saveSettings({ ...state.settings, reverseDns: e.target.checked }));
     $('#netCap', el).addEventListener('change', (e) => {
       const v = Math.max(0, numVal(e.target.value) || 0);
       if (v !== c.capGb) save({ capGb: v });

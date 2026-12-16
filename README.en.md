@@ -91,10 +91,14 @@ Reading the exact core temperature of every processor requires a kernel-mode dri
 ResourceLens runs as a standard user. The following features need ResourceLens itself to run with administrator rights, through **Settings › Restart as administrator** (Windows asks every time, and the rights end when ResourceLens closes):
 
 - per-application network usage;
-- blocking applications in Windows Firewall;
 - Lenovo fan and temperature sensors.
 
-Starting and stopping services does not: Windows asks for approval for each action, and only that action runs elevated.
+The following do not: Windows asks for approval for each action, and only that action runs elevated, with no service or scheduled task left running in the background:
+
+- starting and stopping services, and changing their startup type (except core and security services, which ResourceLens leaves alone);
+- blocking and unblocking applications in Windows Firewall;
+- enabling or disabling startup items that apply to all users;
+- closing a TCP connection of one of your own programs (not of system programs, services or another user).
 
 ResourceLens starts with Windows as a standard user only. The "start with Windows as administrator" option of the 1.4.x versions has been removed: it started ResourceLens with administrator rights at every sign-in without Windows asking, from a folder the user's own programs can change. If the task that option created is still there, ResourceLens offers to remove it (administrator approval once), and uninstalling removes it too.
 
@@ -104,6 +108,8 @@ ResourceLens starts with Windows as a standard user only. The "start with Window
 - The title of the foreground window is recorded. This can be turned off in Settings.
 - Process command lines are stored to identify processes. Values that look like passwords or access tokens are masked.
 - Export files are created only on request and saved where you choose.
+- The only connection ResourceLens makes on its own is the reverse DNS lookup on the Network page: it asks the DNS server Windows uses for the name of each remote address in the connections table. It can be turned off in **Network › Network settings › Show host names**; then no such request is sent and addresses are shown as numbers only. "Search online" opens your browser when you ask for it.
+- Startup items you delete are kept in `startup-deleted.json` in the data folder (the newest 30) so they can be restored.
 
 ## Disk space
 

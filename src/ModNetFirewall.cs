@@ -25,6 +25,42 @@ internal static unsafe class ModNetFirewall
 
     public readonly record struct Result(bool Ok, string? Error = null, string? Detail = null);
 
+    // ---- the elevated helper's firewall.block <exePath> / firewall.unblock <exeName> (ElevatedHelper.Ops) ----
+
+    /// <summary>
+    /// Text check of an exe name as it appears in a rule name: a bare file name ending in .exe, no quotes, no
+    /// environment-variable marks, nothing netsh could read as another argument.
+    /// </summary>
+    public static bool ExeNameLooksValid(string? name) =>
+        name is { Length: > 4 and <= 255 } && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+        && name.Trim() == name && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && !name.Contains('%') && !name.Contains('"');
+
+    /// <summary>Text check of the program path of a block rule: an absolute local path to an .exe, as above.</summary>
+    public static bool BlockPathLooksValid(string? path) =>
+        path is { Length: > 7 and <= 400 } && Path.IsPathFullyQualified(path) && !path.StartsWith(@"\\", StringComparison.Ordinal)
+        && path.IndexOfAny(Path.GetInvalidPathChars()) < 0 && !path.Contains('%') && !path.Contains('"') && path.Trim() == path
+        && ExeNameLooksValid(Path.GetFileName(path));
+
+    /// <summary>The helper's firewall.block: the file must exist and not be one of Windows' own; then the two rules.</summary>
+    public static int HelperBlock(string path, bool dryRun)
+    {
+        if (!BlockPathLooksValid(path)) return ElevatedHelper.BadArgument;
+        string name = Path.GetFileName(path);
+        if (IsProtected(name)) return ElevatedHelper.Protected;
+        if (!File.Exists(path)) return ElevatedHelper.Gone;
+        if (dryRun) return ElevatedHelper.Ok;
+        var r = Block(name, path);
+        return r.Ok ? ElevatedHelper.Ok : r.Error == "critical" ? ElevatedHelper.Protected : r.Error == "no-path" ? ElevatedHelper.Gone : ElevatedHelper.Failed;
+    }
+
+    /// <summary>The helper's firewall.unblock: removes only the rules named "ResourceLens block: &lt;name&gt;".</summary>
+    public static int HelperUnblock(string name, bool dryRun)
+    {
+        if (!ExeNameLooksValid(name)) return ElevatedHelper.BadArgument;
+        if (dryRun) return ElevatedHelper.Ok;
+        return Unblock(name).Ok ? ElevatedHelper.Ok : ElevatedHelper.Failed;
+    }
+
     static readonly object Gate = new();
     static List<string>? _rules;   // exe names with a ResourceLens rule, from the last listing
     static DateTime _rulesAt;

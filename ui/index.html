@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="proc.css">
 <link rel="stylesheet" href="history.css">
 <link rel="stylesheet" href="bg.css">
+<link rel="stylesheet" href="sys.css">
 </head>
 <body>
 <div class="app">
@@ -148,7 +149,11 @@
 
       <!-- ================= STARTUP APPS ================= -->
       <section class="page hidden" id="page-startup">
-        <div class="toolbar"><div class="note" style="margin:0" data-i18n="su.note"></div><span class="toolbar-note" id="suCount"></span></div>
+        <div class="toolbar">
+          <div class="seg" id="suTabs"><button data-v="apps" data-i18n="su.tab.apps"></button><button data-v="tasks" data-i18n="su.tab.tasks"></button><button data-v="deleted" data-i18n="su.tab.deleted"></button></div>
+          <span class="toolbar-note" id="suCount"></span>
+        </div>
+        <div class="note" id="suNote" data-i18n="su.note"></div>
         <div class="card flush"><div class="table-wrap" id="suTable"></div></div>
       </section>
 
@@ -157,6 +162,8 @@
         <div class="toolbar">
           <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><input id="svSearch" data-i18n-ph="search"></div>
           <div class="seg" id="svFilter"><button data-v="all" data-i18n="sv.all"></button><button data-v="running" data-i18n="sv.running"></button><button data-v="stopped" data-i18n="sv.stopped"></button></div>
+          <select id="svType"></select>
+          <select id="svAccount"></select>
           <span class="toolbar-note" id="svCount"></span>
         </div>
         <div id="svAdmin"></div>
@@ -198,6 +205,8 @@
 <script src="app.js"></script>
 <script src="thresholds.js"></script>
 <script src="safety.js"></script>
+<script src="startup.js"></script>
+<script src="services.js"></script>
 <script src="network.js"></script>
 <script src="rules.js"></script>
 <script src="counters.js"></script>

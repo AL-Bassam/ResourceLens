@@ -9,6 +9,25 @@ Read-only MCP server (phase 7 of 1.6.0)
 - It never shows window titles, process command lines, network addresses (IP addresses and host names) or full file paths, and it cannot start, stop or change anything: every tool only reads, with bounded time ranges and row counts.
 - It opens the history file read-only and creates or changes nothing in your data folder. It listens on no port and makes no network request, and it runs next to the normal app.
 
+Services, startup and network management.
+
+Startup
+- Startup items of your own account (the current user's Run entries and your Startup folder) can be deleted. A copy of each deleted item is kept in the data folder (the newest 30), and a "Deleted" tab restores it to the same place. Restoring never replaces an item that exists now.
+- All-users startup items can now be switched on and off without restarting the app as administrator: Windows asks for permission for that one change.
+- A "Scheduled tasks" tab lists the scheduled tasks that start programs, except Windows' own, with when they run, their last and next run and their last result. It is read-only; changes are made in Windows Task Scheduler.
+
+Services
+- Filter services by startup type and by the account they run as, and show the account as a column.
+- Change a service's startup type (automatic, automatic delayed, manual, disabled), with one administrator prompt for that change. Disabling names the services that depend on it. Core, security, protected and update services keep their startup type, and services that open the PC to the network or to remote control are never made to start automatically.
+
+Network
+- Blocking and unblocking an application in Windows Firewall no longer needs the app restarted as administrator: Windows asks for permission for each change.
+- "Close connection" in a connection's menu ends an IPv4 TCP connection of one of your own programs (one administrator prompt). Connections of system programs, services and other users are not offered and are refused.
+- A switch in Network settings turns the reverse DNS lookup of remote addresses off. It is on by default, as before; when it is off, no lookup is sent at all.
+
+Internal
+- The Startup and Services pages moved out of the main script into their own files.
+
 ## 1.5.0
 
 Safety, process management, history and the tray.

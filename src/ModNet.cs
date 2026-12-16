@@ -434,6 +434,15 @@ internal sealed class NetFeature : IFeature
 
         var blocked = ModNetFirewall.Cached();
         var info = Names();
+        // Reverse DNS is the user's choice (Settings): when it is off, no lookup is queued at all.
+        bool dns = _host.Settings.ReverseDns;
+        // "Close connection" is offered for IPv4 TCP connections of this user's own processes (TcpClose decides again).
+        var own = new Dictionary<uint, bool>();
+        bool Own(uint pid)
+        {
+            if (!own.TryGetValue(pid, out bool v)) own[pid] = v = TcpClose.OwnedByThisUser(pid);
+            return v;
+        }
         var apps = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
         var rows = new List<object>(all.Count);
         int est = 0, listen = 0, udp = 0, total = 0;
@@ -449,7 +458,7 @@ internal sealed class NetFeature : IFeature
 
             string? name = NameOf(r.Pid);
             var remote = r.RemoteIp is { } ip && !ModNetTables.IsUnspecified(ip) ? ip : null;
-            string? host = remote is not null && r.State != ModNetTables.Listen && ModNetDns.Resolvable(remote) ? _dns.Get(remote) : null;
+            string? host = dns && remote is not null && r.State != ModNetTables.Listen && ModNetDns.Resolvable(remote) ? _dns.Get(remote) : null;
             rows.Add(new
             {
                 pid = r.Pid, name, proto = r.Proto,
@@ -457,6 +466,8 @@ internal sealed class NetFeature : IFeature
                 remote = remote is null ? null : ModNetTables.Endpoint(remote, r.RemotePort),
                 remoteIp = remote?.ToString(), host,
                 state = r.State == 0 ? null : ModNetTables.StateName(r.State),
+                localIp = r.LocalIp.ToString(), localPort = r.LocalPort, remotePort = r.RemotePort,
+                canClose = TcpClose.Closable(r.Proto, r.State, r.RemoteIp) && Own(r.Pid),
             });
             if (name is not null && !apps.ContainsKey(name))
             {
@@ -469,7 +480,7 @@ internal sealed class NetFeature : IFeature
                 };
             }
         }
-        return new { rows, apps, counts = new { total, established = est, listening = listen, udp }, admin = Native.IsUserAnAdmin() };
+        return new { rows, apps, counts = new { total, established = est, listening = listen, udp }, admin = Native.IsUserAnAdmin(), reverseDns = dns };
     }
 
     /// <summary>Bytes per application from the process history (only recorded while running as administrator).</summary>
@@ -579,25 +590,39 @@ internal sealed class NetFeature : IFeature
 
     static object Fail(string code, string? detail = null) => new { ok = false, error = code, detail };
 
+    // Block / unblock go through the elevated helper (firewall.block / firewall.unblock): one Windows prompt per action
+    // while the app runs with the user's rights, no prompt when it already runs as administrator. The helper repeats
+    // ModNetFirewall's checks itself; the ones here only spare the user a prompt for something that would be refused.
+
+    /// <summary>A helper outcome as this page's error codes (net.err.*).</summary>
+    static object? HelperFail(int code) => ElevatedClient.Error(code) switch
+    {
+        null => null,
+        "protected" => Fail("critical"),
+        "not-found" => Fail("no-path"),
+        "invalid" => Fail("no-path"),
+        "failed" => Fail("failed", ElevatedClient.Detail(code)),
+        var e => Fail(e),
+    };
+
     object Block(string name, uint pid)
     {
-        if (!Native.IsUserAnAdmin()) return Fail("access");
         if (name.Length == 0 && pid > 4 && Native.GetProcessPath(pid) is { } own) name = Path.GetFileName(own);
         if (name.Length == 0) return Fail("no-path");
         if (ModNetFirewall.IsProtected(name)) return Fail("critical", name);
         string? path = ExePath(name, pid);
         if (path is null) return Fail("no-path", name);
-        var res = ModNetFirewall.Block(name, path);
-        if (!res.Ok) return Fail(res.Error ?? "failed", res.Detail);
+        if (HelperFail(ElevatedClient.Run("firewall.block", path)) is { } bad) return bad;
+        ModNetFirewall.List(fresh: true); // the helper changed the rules in another process: read them again
         Event("block", name, path);
         return new { ok = true, name, path };
     }
 
     object Unblock(string name)
     {
-        if (!Native.IsUserAnAdmin()) return Fail("access");
-        var res = ModNetFirewall.Unblock(name);
-        if (!res.Ok) return Fail(res.Error ?? "failed", res.Detail);
+        if (!ModNetFirewall.ExeNameLooksValid(name)) return Fail("failed");
+        if (HelperFail(ElevatedClient.Run("firewall.unblock", name)) is { } bad) return bad;
+        ModNetFirewall.List(fresh: true);
         Event("unblock", name, null);
         return new { ok = true, name };
     }
