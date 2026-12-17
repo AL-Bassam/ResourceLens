@@ -101,13 +101,28 @@ internal static class ProcPolicy
         if (pid <= 4) return "critical";
         if (IsSelf(pid) || name.Equals("ResourceLens", StringComparison.OrdinalIgnoreCase)) return "self";
         if (name.Equals("msedgewebview2", StringComparison.OrdinalIgnoreCase) && IsDescendantOfSelf(h, created)) return "self";
-        if (ProcNative.IsProcessCritical(h, out int critical) && critical != 0) return "critical";
         if (ProcessControl.IsCriticalName(name)) return "critical";
-        if (ProcNative.ProcessIdToSessionId(pid, out uint session) && session == 0) return "session0";
+        if (OwnerRefusal(h, pid) is { } why) return why;
+        if (act == ProcAct.Suspend && IsShellName(name)) return "shell";
+        return null;
+    }
+
+    /// <summary>
+    /// The part of <see cref="Refuse"/> that needs no name, on an opened process (at least query-limited access): the
+    /// kernel's critical flag, the system session 0, and the owner (the token's user must be the one running ResourceLens).
+    /// Also used by the actions that name a process by PID only ("End task" in the main table, the rules' "disallowed" and
+    /// instance limit). Needed even though Windows checks access: an elevated ResourceLens holds the debug privilege
+    /// (.NET's process class turns it on in every elevated process), and with it Windows lets it end almost any process.
+    /// </summary>
+    public static string? OwnerRefusal(IntPtr h, uint pid)
+    {
+        if (ProcNative.IsProcessCritical(h, out int critical) && critical != 0) return "critical";
+        // by PID, but safe: the open handle keeps the process object, so its PID cannot be given to another process meanwhile
+        if (!ProcNative.ProcessIdToSessionId(pid, out uint session)) return "access-denied";
+        if (session == 0) return "session0";
         byte[]? sid = ProcNative.UserSid(h);
         if (sid is null) return "access-denied"; // the owner cannot be read: not provably the user's own
         if (!sid.AsSpan().SequenceEqual(MySid)) return "not-yours";
-        if (act == ProcAct.Suspend && IsShellName(name)) return "shell";
         return null;
     }
 

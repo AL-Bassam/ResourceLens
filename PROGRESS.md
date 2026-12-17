@@ -3,6 +3,73 @@
 > يُحدَّث بعد كل مرحلة. كل رقم هنا نتيجة أمر نُفِّذ فعلاً، والأمر مذكور معه. ما لم يُنفَّذ مكتوب عنه «غير مُتحقَّق».
 > بيانات المستخدم خاصة: لا يظهر هنا إلا أحجام وأعداد.
 
+## 2026-12-18 — المرحلة 9-أمني — المراجعة الأمنية النهائية
+
+> وكيل مستقل (Opus 5.5) على الفرع `worktree-agent-aac786432eee485a1`، كان على `afa857e` فتقدّم إلى `9919450` بـ `git merge --ff-only 9919450`. راجع الكود كله مقابل `RULES.md` (3 و4 و6) و`PRD.md` و`ARCHITECTURE.md`. لم يُدفع شيء، ولم يُلمس `main` ولا الوسوم ولا الإصدار (1.6.0)، ولا أمر `gh` يغيّر حالة (قراءة فقط: مطابقة SHA الإجراءات بوسومها). لا مكتبات جديدة، ولا شيء من Argus. لم يُطلب UAC ولم يعمل شيء مرفوعاً. كل تشغيل على نسخة جديدة من `%TEMP%\rl-baseline-data` (بلا `rules.json`/`network.json`/`counters.json`) في `%TEMP%\rl9sec-*` مع `RESOURCELENS_DATADIR`، ومخرجات `--check` في مجلد مؤقت خارج المستودع؛ حُذفت كلها. `%LOCALAPPDATA%\ResourceLens` والنسخة المثبتة العاملة لم تُمَسّا.
+
+### 1. النتيجة
+
+**ملاحظة عالية واحدة (H1) وأُصلحت** في `134a1db`: في الفئة ج (التطبيق كله مرفوع) كان «إنهاء العملية/الشجرة/المهمة» من الجدول الرئيسي، وإغلاق القواعد («ممنوع» و«حد النسخ»)، يصلان إلى عمليات مستخدمين آخرين وحسابات النظام والجلسة 0 والعمليات الحرجة، لأن .NET نفسها تفعّل `SeDebugPrivilege` في كل عملية مرفوعة. أربع ملاحظات متوسطة وتسع منخفضة مفتوحة للمنسّق. س23: **منخفضة** (التقييم والإصلاح المقترح في القسم 4).
+
+### 2. الملاحظات
+
+| # | الدرجة | الموضع | السيناريو | الحالة |
+|---|---|---|---|---|
+| H1 | HIGH | `src/TaskManager.cs:40–68` عند `9919450` (`ProcessControl.Kill`/`KillApp`)؛ `src/ModRulesNative.cs:171–178` (`RulesOs.Kill`) يناديها `src/ModRules.cs:257` و`:296` | المُنشئ الساكن لـ `System.Diagnostics.ProcessManager` يفعّل `SeDebugPrivilege` على رمز العملية (تحققتُ من IL في `System.Diagnostics.Process.dll` 10.0.13 وفي النسخة المقلّمة داخل الحزمة؛ أي `Process.GetProcessById`/`GetProcesses` يشغّله). في عملية مرفوعة ينجح `OpenProcess(PROCESS_TERMINATE)` إذن على كل عملية غير محمية (PPL)، وهذه المسارات لم تفحص إلا الاسم وPID ≤ 4: لا مالك ولا جلسة 0 ولا `IsProcessCritical`. فالمستخدم المرفوع ينهي عمليات مستخدم آخر أو خدمة أو عملية حرجة غير مذكورة بالاسم (توقف النظام)، والقواعد تفعل ذلك **تلقائياً** من `rules.json` الذي يكتبه أي برنامج بحساب المستخدم (مثلاً «ممنوع: Sysmon64.exe» أو مضاد فيروسات غير محمي). يخالف `RULES.md` 4 و`PRD.md` 5.7. وحده `ProcPolicy` (المرحلة 2) كان يفحص المالك | **أُصلحت في `134a1db`**: `ProcPolicy.OwnerRefusal` (العلم الحرج، الجلسة 0، مستخدم الرمز) يُفحص على المقبض نفسه قبل `TerminateProcess` في `ProcessControl.Kill`/`KillApp` و`RulesOs.Kill`؛ الشجرة تُبنى بـ PID الأب ووقت البدء ويُفحص كل فرع وحده، وشجرة فيها ResourceLens تُرفض؛ نصّا خطأ جديدان في الواجهة؛ 7 فحوص جديدة في `--selftest` |
+| M1 | MEDIUM | `src/TaskManager.cs:156–197` (`SetPriority`، `SetEfficiency`)؛ `src/ModRulesNative.cs:77–169` (`Open`، `Apply`، `Restrain`، `Restore`)؛ `src/ModRules.cs:265`؛ `src/ModRulesBalance.cs` | للسبب نفسه تغيّر النسخة المرفوعة الأولوية والأنوية وEcoQoS وأولوية الإدخال لعمليات مستخدمين آخرين وخدمات النظام، ومنها القواعد وProBalance تلقائياً من `rules.json`. ليست في قائمة «لا يُبنى» (وكانت قدرة موثقة في 1.4.2، `ARCHITECTURE.md` القسم 8)، لكنها تخالف `ProcPolicy` وتسمح بإضعاف خدمة أمنية غير محمية (أولوية خاملة، نواة واحدة) | مفتوحة. المقترح: `ProcPolicy.OwnerRefusal` في `RulesOs.Open` والدالتين؛ و/أو إسقاط الامتياز بعد البدء (تشغيل المُنشئ الساكن ثم `Process.LeaveDebugMode()`، أو `AdjustTokenPrivileges` بـ `SE_PRIVILEGE_REMOVED`) بعد قياس ما تفقده النسخة المرفوعة من عرض (أسطر أوامر الخدمات مثلاً) |
+| M2 | MEDIUM | `src/ModNetFirewall.cs:16–24` (`Protected`، `IsProtected`) | `firewall.block` يقبل حظر شبكة برامج الحماية: `MsSense.exe` و`SenseIR.exe` و`NisSrv.exe` و`MpDefenderCoreService.exe` و`SecurityHealthService.exe` و`smartscreen.exe` وأي مضاد فيروسات/EDR من طرف ثالث و`Sysmon64.exe`. لا يتسق مع فئة «security» في `ServicePolicy` ولا مع `ProcPolicy.NotSuspended`، وطلب UAC الموقَّع يزيد قيمة إساءة الاستعمال | مفتوحة. المقترح: إضافة هذه الأسماء، وإعادة استعمال `SecurityProducts` (مسارات منتجات الحماية من Security Center) لرفض حظرها |
+| M3 | MEDIUM | `src/ModSysStartup.cs:145–151` (حذف) و`:182–205` (استعادة)؛ `src/TaskManager.cs:355` (`UserStartupFolder`) | في الفئة ج: مجلد Startup من `HKCU\…\User Shell Folders` (يكتبه أي برنامج بحساب المستخدم)، و«استعادة» تكتب ملفاً جديداً باسم وبايتات من `startup-deleted.json` (مجلد البيانات) فيه، و`FileNameOk` يقبل `x.dll`. أي إن برنامجاً بالحساب نفسه يجهّز مدخلاً ويوجّه المجلد إلى `System32`، فإن نقر المستخدم «استعادة» في النسخة المرفوعة كُتب الملف بحقوق المسؤول. يحتاج نقرة وتشغيلاً مرفوعاً (من الصنف الموثَّق في `ARCHITECTURE.md` 9.3) | مفتوحة. المقترح: رفض حذف واستعادة عناصر HKCU/Startup حين يكون التطبيق مرفوعاً (لا تحتاج رفعاً)، أو اشتراط أن المجلد هو الافتراضي تحت ملف المستخدم وليس نقطة إعادة توجيه |
+| L1 | LOW | `src/TaskManager.cs:235`، `:252–256` (`StartupApps.List`) | `File.Exists` و`FileVersionInfo` على مسار من قيمة Run أو هدف اختصار: مسار UNC يفتح اتصال SMB/WebDAV (مع NTLM) عند فتح صفحة بدء التشغيل؛ مخرج شبكي خارج قائمة `RULES.md` 6.7. Task Manager يفعل مثله، وإنشاء المدخل يحتاج كتابة في Run أو Startup | مفتوحة. المقترح: `IconUtil.IsLocalFile` قبل لمس الملف |
+| L2 | LOW | `src/ModRulesNative.cs:270` (`cmd.exe`)؛ `src/MainForm.cs:336`، `:344` (`explorer.exe`) | اسم مجرد يخالف `RULES.md` 6.4؛ `cmd.exe` بلا مسار يُبحث عنه أولاً في مجلد التطبيق (يكتبه المستخدم). مسار احتياطي فقط | مفتوحة |
+| L3 | LOW | `src/Api.cs:73`؛ `src/UpdateChecker.cs:249`؛ `src/MainForm.cs:90`؛ `src/ModProc.cs:333` | في الفئة ج يُفتح المتصفح الافتراضي مرفوعاً («بحث على الإنترنت»، صفحة الإصدار، رابط WebView2)، ويُعاد تشغيل Explorer برمز المسؤول (يعتمد على خفض Explorer لنفسه) | مفتوحة |
+| L4 | LOW | `src/Collector.cs:480–484`؛ `src/Store.cs:252–261`؛ `src/ProcessDetails.cs:198–212` | في الفئة ج تُقرأ أسطر أوامر عمليات المستخدمين الآخرين والخدمات وتُحفظ في `history.db` للمستخدم بعد `Redact`؛ و`Redact` لا يغطي `-pSECRET` و`/password:x` و`-u user:pass` و`user:pass@host` | مفتوحة |
+| L5 | LOW | `src/HardwareInfo.cs:206–209` (المؤجلة من 6-م) | إزاحتا البائع والمنتج من رد المشغّل تُستعملان بلا فحص مقابل الحجم المُعاد أو 1024، و`PtrToStringAnsi` يقرأ حتى صفر. الثقة هنا في مشغّل نواة | مفتوحة |
+| L6 | LOW | `src/AppCheckSys.cs:85` | `TcpListener` على loopback بمنفذ 0 مبني في Release؛ يعمل ثوانيَ مع `--check` فقط (المرفوض مرفوعاً) | مفتوحة |
+| L7 | LOW (وظيفية) | `src/ModRules.cs:288–301` (`EnforceLimit`) | حد النسخ يعدّ نسخ المستخدمين الآخرين، فقد يغلق نسخة المستخدم الأحدث وعدد نسخه ضمن الحد. بعد H1 لا تُغلق نسخ الآخرين | مفتوحة |
+| L8 | LOW | `.github/workflows/build.yml:104` | `GH_TOKEN` (مع `contents: write`) في بيئة وظيفة release كلها، ومنها خطوات تشغّل `build-setup.ps1`؛ يكفي في خطوة المسودة. الكود من الوسم نفسه | مفتوحة |
+| L9 | LOW | `ResourceLens.csproj:30`؛ استيراد `VERSION.dll` المؤجَّل في المضيف | س23 (القسم 4)، ومعها: المضيف يستورد `VERSION.dll` تحميلاً مؤجلاً، وليس من KnownDLLs، فيُبحث عنه أولاً في مجلد التثبيت الذي يكتبه المستخدم (هل يُحمَّل فعلاً «غير مُتحقَّق»). و62 مجلد فك قديم في `%TEMP%\.net\ResourceLens` هنا لا يحذفها شيء ولا المزيل | مفتوحة |
+
+### 3. ما فُحص ووُجد سليماً
+
+- **كل `Process.Start`** (19 في التطبيق والمثبّت، و`Win32_Process.Create` في `setup/Sandbox.cs` بالوسائط نفسها): الأدوات بمسار مطلق من `Environment.SystemDirectory` أو `Windows` (`netsh`، `schtasks`، `cmd` للمزيل، `taskkill`، `explorer` في المثبّت)، عدا L2؛ `runas` في ثلاثة مواضع فقط (`ElevatedClient` بـ `ArgumentList`، `Program.RestartElevated`، `taskkill` في المثبّت لنسخة قديمة بمسارها)، كلها `Environment.ProcessPath` أو System32.
+- **المساعد المرفوع:** جدول مغلق من 9 عمليات، عدد معاملات مطابق، فحص نصي (≤ 512، بلا محارف تحكم ولا `"`)، رفع، `IsDesktopUser` يفشل مغلقاً، ساعة 50 ثانية، رموز الخروج؛ التشغيل الجاف قبل UAC، وطلب واحد في كل مرة، وسجل التدقيق. `ServicePolicy`/`ServiceOps`: من قائمة SCM نفسها وعلى المقبض نفسه، والإزاحات صحيحة على 64 بت، ولا حذف خدمة. `tcp.close`: نص صارم، الصف موجود، المالك وجلسته، IPv4 فقط. `netsh`: المُحقِّقات تمنع كسر الاقتباس. `autostart.unregister` يحذف المهمة القديمة بعد التحقق منها فقط.
+- **لا مقبس مستمع ولا خادم HTTP ولا pipe ولا خدمة ولا مهمة مجدولة** في Release (`DevServer` كله داخل `#if DEBUG`؛ المستمع الوحيد L6). **MCP:** stdio فقط، مغلق افتراضياً، القاعدة `Mode=ReadOnly` و`query_only` و`immutable` حين التطبيق مغلق، لا شبكة ولا كتابة.
+- **المخارج الشبكية:** DNS العكسي (`getnameinfo` فقط، بلا حلّ أمامي، طابور وذاكرة محدودان، بلا loopback/link-local/multicast، المخزن 1025 = NI_MAXHOST)؛ فحص الإصدارات (عنوان مثبَّت، تحويلان كحد أقصى على المضيف نفسه، بلا كوكيز ولا فك ضغط، 256 KB، 10 ثوانٍ، لا تنزيل ولا تشغيل، وصفحة الإصدار بعد التحقق من عنوانها)؛ «بحث على الإنترنت» بنقرة وبـ `Uri.EscapeDataString`؛ WebView2 بلا SmartScreen ولا تحديث مكوّنات. المخرج الوحيد الآخر: L1.
+- **WebView2:** المضيف الافتراضي، `IsOwnPage`، إلغاء التنقل وتنقل الإطارات، رفض النوافذ والتنزيلات والأذونات، CSP، فحص مصدر الرسائل؛ وفحص آلي لـ 992 إدخالاً في قوالب الواجهة: ما يأتي من النظام يمر بـ `esc()`.
+- **البيانات المخزنة:** `startup-deleted.json` يُتحقق منه عند كل قراءة (المفتاح، المصدر، الاسم، الحجم، `CreateNew`، داخل المجلد، بلا استبدال)؛ `ProcessDetails.Redact` مطبّق على كل سطر أوامر يُعرض أو يُخزَّن (الحدود في L4).
+- **المثبّت:** `asInvoker`، مجلد المستخدم، المثبّت المرفوع يشغّل التطبيق عبر `%WINDIR%\explorer.exe`، والمزيل يحذف بـ `cmd` من System32.
+- **CI:** كل `uses` مثبّت بـ SHA كامل يطابق وسمه (تحققتُ بـ `gh api` للقراءة: checkout v7.0.1، setup-dotnet v6.1.0، upload-artifact v7.0.2، download-artifact v8.0.2، signpath v3.3)؛ الصلاحيات الافتراضية `contents: read`؛ `persist-credentials: false`؛ اسم الوسم عبر متغير بيئة؛ `pull_request` لا `pull_request_target` فلا أسرار لطلبات الفروع؛ التوقيع في وظيفة الوسم فقط والإصدار مسودة.
+- **P/Invoke الجديدة منذ 1.4.2** (15 ملفاً): `ModProcNative` (`RM_UNIQUE_PROCESS` بكلمتين، `THREADENTRY32`، طول SID ≤ 68، المخازن)، `TcpClose`، `ServiceControl`، `ElevatedStart`، `ModNetTables`. **إصلاحات 6-م موجودة:** M1 (`StackProblem`/`disk-filter`)، L1 (`driver-changed`)، L4 (فتح القفل)، L9 (−60…200 °C).
+
+### 4. س23 — التقييم والإصلاح المقترح
+
+- **التجربة** (على مجلد الفك الخاص بهذا البناء فقط، ثم حُذف): أُلحقت 16 بايتاً بـ `WebView2Loader.dll` وحُذف `e_sqlite3.dll`، ثم شُغّل `ResourceLens.exe --mcp` (يخرج فوراً لأن MCP مغلق). النتيجة: المضيف **أعاد الملف المحذوف فقط** وأبقى الملف المعدَّل كما هو (البصمة نفسها بعد التشغيل). أي إن مجلد الفك يُعاد استعماله بلا تحقق من المحتوى.
+- **الخطر الفعلي: منخفض.** `%TEMP%` لكل مستخدم، فلا يصل إليه مستخدم آخر، ولا ينطبق على رفع بحساب مسؤول آخر (TEMP الخاص به). المساعد `--elevated-op` لا يحمّل SQLite ولا WebView2. الخطر الباقي: برنامج يعمل بحساب المستخدم يزرع مكتبة فتُحمَّل في النسخة المرفوعة كلها (الفئة ج) بينما يعرض UAC الناشر الموقَّع. هذا الصنف نفسه الموثَّق في `ARCHITECTURE.md` 9.3 (`HKCU\Environment` و`CORECLR_PROFILER` يصلان إلى أي عملية .NET يرفعها المستخدم)، فلا يضيف قدرة جديدة، لكنه يُضعف معنى التوقيع.
+- **الإصلاح المقترح (لا يُنفَّذ هنا لأنها ليست عالية):** في `Program.Main` قبل أي استعمال لـ SQLite أو WebView2، `NativeLibrary.SetDllImportResolver` لمجمّعَي `SQLitePCLRaw.provider.e_sqlite3` و`Microsoft.Web.WebView2.Core`: المسار من `AppContext.GetData("NATIVE_DLL_SEARCH_DIRECTORIES")`، يُفتح الملف بـ `FileShare.Read` (بلا كتابة ولا حذف)، تُحسب SHA-256 وتُقارن ببصمة تُولَّد وقت البناء من حزمة NuGet، ثم `NativeLibrary.Load` والمقبض ما زال مفتوحاً، ثم مقارنة معرّف الملف المحمَّل (`FileIdInfo`) بالمقبض؛ عدم التطابق يرفض التحميل برسالة. بديلان: `IncludeNativeLibrariesForSelfExtract=false` مع المكتبتين بجانب الملف التنفيذي وتوقيع `e_sqlite3.dll` (والفحص نفسه ما زال لازماً لأن مجلد التثبيت يكتبه المستخدم)، أو `winsqlite3.dll` من System32 بدل `e_sqlite3` (تبديل حزمة يحتاج قرار المستخدم؛ يبقى `WebView2Loader.dll`).
+
+### 5. الأوامر والنتائج
+
+| # | الأمر | النتيجة |
+|---|---|---|
+| 1 | `build-setup.ps1` عند `9919450` | 0 أخطاء، 0 تحذيرات (MSB3277 المعروف)؛ التطبيق 51.7 MB، المثبّت 21.3 MB |
+| 2 | `--selftest` عند `9919450` | **RESULT OK**؛ process management 95 |
+| 3 | `build-setup.ps1` بعد `134a1db` | 0 أخطاء، 0 تحذيرات؛ التطبيق 51.8 MB، المثبّت 21.3 MB |
+| 4 | `--selftest` بعد `134a1db` | **RESULT OK**، رمز 0، 11 مجموعة؛ `process management: ok (102 checks passed)`؛ لا عمليات اختبار باقية |
+| 5 | `--check` بعد `134a1db` (المحاولة 1) | 380 ثانية؛ 6 FAIL: مهلتا لقطة (`check-settings*.png`) وأربعة أسطر لعرض الثانية الواحدة؛ `errors: []` |
+| 6 | `--check` بعد `134a1db` (إعادة واحدة على نسخة جديدة، كما تقضي التعليمات) | 341 ثانية؛ **0 FAIL**، 555 سطر ok، `errors: []` و29 مخططاً |
+| 7 | IL لـ `System.Diagnostics.Process.dll` (10.0.13 والمقلّمة في `obj\…\linked`) بقارئ metadata مؤقت خارج المستودع | `ProcessManager::.cctor` ← `LookupPrivilegeValue` + `AdjustTokenPrivileges` مع النص `SeDebugPrivilege` |
+| 8 | قراءة واردات PE للمضيف | `KERNEL32` و`ADVAPI32` و`ole32` و`OLEAUT32` و`USER32` و`SHELL32` و`api-ms-win-crt-*`؛ مؤجَّل: `VERSION.dll` و`api-ms-win-core-winrt-l1-1-0` |
+
+### 6. «غير مُتحقَّق»
+
+| البند | لماذا |
+|---|---|
+| سلوك H1 بعد الإصلاح في نسخة مرفوعة، ومع حساب مستخدم آخر أو مسؤول آخر | لا موافقة UAC ولا حساب ثانٍ؛ المتحقَّق: عمليات المستخدم نفسه، ورفض الجلسة 0، وأن الامتياز يُفعَّل (من IL لا من تشغيل) |
+| أي عملية على هذا الجهاز تحمل العلم الحرج | 160 عملية لا تُفتح للاستعلام بلا رفع |
+| تحميل `VERSION.dll` فعلاً وقت التشغيل (L9) | لم يُراقَب التحميل |
+| حركة WebView2 الخلفية (تشخيص Edge) | لم تُقَس |
+| GitHub Actions وSignPath وARM64 | لم تعمل هنا |
+
 ## 2026-12-17 — تمديد المرحلة 8: التوقيع على مرحلتين (البرنامج والمثبّت)
 
 > وكيل (Sonnet 5.5) على فرع `worktree-agent-a9d4e19bdf391a6aa` من `26209ce`. لم يُدفع شيء ولم يُلمس `main` ولا الوسوم ولا الإصدار (يبقى 1.6.0). لم يتغير أي كود تطبيق. لم يُستعمل `%LOCALAPPDATA%\ResourceLens`، ولم تُنسخ `rules.json` و`network.json` و`counters.json`، وحُذفت المجلدات المؤقتة. **قرار المستخدم:** تُوقَّع `ResourceLens.exe` و`ResourceLens-Setup.exe` معاً.

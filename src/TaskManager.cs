@@ -22,12 +22,9 @@ internal static unsafe class ProcessControl
 
     static object Fail(string code, string? detail = null) => new { ok = false, error = code, detail };
 
-    static object? Guard(Process p)
-    {
-        if (p.Id == Environment.ProcessId) return Fail("self");
-        if (p.Id <= 4 || Critical.Contains(p.ProcessName)) return Fail("critical", p.ProcessName);
-        return null;
-    }
+    static string? GuardCode(Process p) => p.Id == Environment.ProcessId ? "self" : p.Id <= 4 || Critical.Contains(p.ProcessName) ? "critical" : null;
+
+    static object? Guard(Process p) => GuardCode(p) switch { "self" => Fail("self"), "critical" => Fail("critical", p.ProcessName), _ => null };
 
     static string Code(Exception ex) => ex switch
     {
@@ -37,34 +34,109 @@ internal static unsafe class ProcessControl
         _ => "failed",
     };
 
+    /// <summary>
+    /// "End process" / "End process tree" from the main table. Every process is ended on a handle that first passed
+    /// <see cref="ProcPolicy.OwnerRefusal"/> (the user's own, not in session 0, not critical): the root, and in a tree each
+    /// descendant on its own (one that fails is left running and counted). A tree that holds ResourceLens is refused.
+    /// </summary>
     public static object Kill(int pid, bool tree)
     {
         try
         {
             using var p = Process.GetProcessById(pid);
             if (Guard(p) is { } bad) return bad;
-            p.Kill(tree);
-            return new { ok = true, killed = 1 };
+            var (killed, failed, err) = EndTree((uint)pid, tree, tree ? Links() : null);
+            return killed > 0 ? new { ok = true, killed, failed } : Fail(err ?? "failed", p.ProcessName);
         }
         catch (Exception ex) { return Fail(Code(ex), ex.Message); }
     }
 
-    /// <summary>"End task" on an application: every process with that executable name.</summary>
+    /// <summary>"End task" on an application: every process with that executable name, each with its tree.</summary>
     public static object KillApp(string exe)
     {
         string name = Path.GetFileNameWithoutExtension(exe);
         if (Critical.Contains(name) || name.Equals("svchost", StringComparison.OrdinalIgnoreCase)) return Fail("critical", name);
         int killed = 0, failed = 0; string? err = null;
+        var links = Links();
         foreach (var p in Process.GetProcessesByName(name))
         {
             using (p)
             {
-                if (Guard(p) is not null) { failed++; continue; }
-                try { p.Kill(true); killed++; }
-                catch (Exception ex) { failed++; err ??= Code(ex); }
+                if (GuardCode(p) is { } bad) { failed++; err ??= bad; continue; }
+                var (k, f, e) = EndTree((uint)p.Id, true, links);
+                killed += k; failed += f; err ??= e;
             }
         }
         return killed > 0 ? new { ok = true, killed, failed } : Fail(err ?? "not-running");
+    }
+
+    /// <summary>Ends <paramref name="root"/> and, with <paramref name="links"/>, its descendants; each one checked on its own handle.</summary>
+    static (int Killed, int Failed, string? Error) EndTree(uint root, bool tree, List<(uint Pid, uint Parent, long Created)>? links)
+    {
+        IntPtr q = Native.OpenProcess(ProcNative.PROCESS_QUERY_LIMITED_INFORMATION, false, root);
+        if (q == IntPtr.Zero) return (0, 1, Marshal.GetLastWin32Error() == 5 ? "access-denied" : "not-running");
+        long created = ProcNative.CreatedMs(q);
+        Native.CloseHandle(q);
+        if (created == 0) return (0, 1, "failed");
+        var kids = tree && links is not null ? Descendants(links, root, created) : new List<(uint Pid, long Created)>();
+        if (kids.Exists(k => ProcPolicy.IsSelf(k.Pid))) return (0, 1, "self"); // as .NET's own tree kill refuses too
+        string? err = EndOne(root, created);
+        if (err is not null) return (0, 1, err);
+        int killed = 1, failed = 0;
+        foreach (var k in kids)
+            if (EndOne(k.Pid, k.Created) is { } e) { failed++; err ??= e; } else killed++;
+        return (killed, failed, err);
+    }
+
+    /// <summary>Ends one process if it is still the one that started at <paramref name="created"/> and passes the owner rule.</summary>
+    static string? EndOne(uint pid, long created)
+    {
+        if (pid <= 4) return "critical";
+        if (ProcPolicy.IsSelf(pid)) return "self";
+        IntPtr h = Native.OpenProcess(ProcNative.PROCESS_TERMINATE | ProcNative.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (h == IntPtr.Zero) return Marshal.GetLastWin32Error() == 5 ? "access-denied" : "not-running";
+        try
+        {
+            if (ProcNative.WaitForSingleObject(h, 0) == 0 || ProcNative.CreatedMs(h) != created) return "not-running";
+            if (ProcPolicy.OwnerRefusal(h, pid) is { } why) return why;
+            return ProcNative.TerminateProcess(h, 1) ? null : Marshal.GetLastWin32Error() == 5 ? "access-denied" : "failed";
+        }
+        finally { Native.CloseHandle(h); }
+    }
+
+    /// <summary>Parent PID and start time of every process that can be queried (one pass, for tree actions).</summary>
+    internal static List<(uint Pid, uint Parent, long Created)> Links()
+    {
+        var links = new List<(uint, uint, long)>();
+        foreach (var pr in Process.GetProcesses())
+            using (pr)
+            {
+                IntPtr h = Native.OpenProcess(ProcNative.PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)pr.Id);
+                if (h == IntPtr.Zero) continue;
+                try { links.Add(((uint)pr.Id, ProcNative.ParentOf(h), ProcNative.CreatedMs(h))); }
+                finally { Native.CloseHandle(h); }
+            }
+        return links;
+    }
+
+    /// <summary>The descendants of a process. A child counts only if it started after its parent (a parent PID can be reused).</summary>
+    internal static List<(uint Pid, long Created)> Descendants(List<(uint Pid, uint Parent, long Created)> links, uint root, long rootCreated)
+    {
+        var found = new List<(uint Pid, long Created)>();
+        var seen = new HashSet<uint> { root };
+        var queue = new Queue<(uint Pid, long Created)>();
+        queue.Enqueue((root, rootCreated));
+        while (queue.Count > 0 && found.Count < 4096)
+        {
+            var (pid, created) = queue.Dequeue();
+            foreach (var l in links)
+                if (l.Parent == pid && l.Created >= created && seen.Add(l.Pid))
+                {
+                    found.Add((l.Pid, l.Created));
+                    queue.Enqueue((l.Pid, l.Created));
+                }
+        }
+        return found;
     }
 
     /// <summary>
