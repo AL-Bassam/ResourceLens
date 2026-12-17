@@ -29,6 +29,8 @@ It runs in the notification area. While recording in the background it uses abou
 - Performance counters: chart any Windows performance counter and optionally record it.
 - An in-game overlay showing selected values, toggled with `Ctrl+Shift+O`.
 - Export any period (all stored data, since boot, or custom dates) to CSV, or to a self-describing JSON file intended for analysis with an AI assistant, with its approximate size shown beforehand.
+- Disk health: the NVMe health log (and SMART attributes for SATA disks when ResourceLens runs as administrator), read only when you ask, and only from disks run by drivers built into Windows.
+- A read-only MCP server (`ResourceLens.exe --mcp`, off by default) so an AI app you run can ask about your PC; it never shows window titles, command lines or network addresses.
 - Arabic and English interface, light and dark themes.
 
 ## Screenshots
@@ -110,6 +112,7 @@ ResourceLens starts with Windows as a standard user only. The "start with Window
 - Export files are created only on request and saved where you choose.
 - The only connection ResourceLens makes on its own is the reverse DNS lookup on the Network page: it asks the DNS server Windows uses for the name of each remote address in the connections table. It can be turned off in **Network › Network settings › Show host names**; then no such request is sent and addresses are shown as numbers only. "Search online" opens your browser when you ask for it.
 - Startup items you delete are kept in `startup-deleted.json` in the data folder (the newest 30) so they can be restored.
+- The MCP server is off by default and works only over stdin/stdout with the app that starts it; it opens no network port.
 
 ## Disk space
 

@@ -2,21 +2,21 @@
 
 Arabic: [CHANGELOG.ar.md](CHANGELOG.ar.md)
 
-## 1.6.0 (unreleased)
+## 1.6.0
 
-Disk health (phase 6 of 1.6.0)
+Disk health, a read-only MCP server, and services, startup and network management.
+
+Disk health
 - A new "Disks" page, after Performance, shows each physical disk with its model, size, bus and the Windows driver that runs it. Press "Read health" to see the disk's own health report: an overall state (healthy, warning, critical), its critical warnings spelled out, temperature, life used, available spare, power-on hours, power cycles, data read and written, unsafe shutdowns, media errors and error-log entries, with every value in a folded table. SATA disks show their SMART attributes instead.
 - The health is read only when you press the button, once, and is never repeated on its own, saved to the history or written anywhere. Nothing is written to the disk: only read commands are sent (the NVMe health log, and for SATA the identify, SMART data and SMART thresholds pages).
-- Only disks run by a Microsoft driver built into Windows (stornvme for NVMe, storahci or atapi for SATA) are ever asked. A disk behind any other driver — Intel RST, AMD RAID, a manufacturer's NVMe driver, a USB enclosure, Storage Spaces, a virtual disk — gets no query at all, and the page says so. The driver is checked again at the moment of each read.
+- Only disks run by a Microsoft driver built into Windows (stornvme for NVMe, storahci or atapi for SATA) are ever asked. A disk behind any other driver — Intel RST, AMD RAID, a manufacturer's NVMe driver, a USB enclosure, Storage Spaces, a virtual disk — gets no query at all, and the page says so. The driver is checked again at the moment of each read. A disk with a filter driver from another vendor on it (disk encryption, caching or backup software) is not asked either.
 - NVMe health needs no administrator rights. SATA health needs the app to run as administrator (it does not ask for it for this reading); SATA reading is not yet tested on a real SATA disk.
 - The page has its own CSV export.
 
-Read-only MCP server (phase 7 of 1.6.0)
+Read-only MCP server
 - `ResourceLens.exe --mcp` is a Model Context Protocol server over stdin/stdout, so an AI app you run (such as Claude) can ask ResourceLens about your PC: an overview, the heaviest applications, system history, alert events, the Windows services and the startup items. It is **off by default**; switch it on under Settings → Privacy → "Read-only MCP server" (the row shows what it can and can never show, and the command line to give your AI app).
 - It never shows window titles, process command lines, network addresses (IP addresses and host names) or full file paths, and it cannot start, stop or change anything: every tool only reads, with bounded time ranges and row counts.
 - It opens the history file read-only and creates or changes nothing in your data folder. It listens on no port and makes no network request, and it runs next to the normal app.
-
-Services, startup and network management.
 
 Startup
 - Startup items of your own account (the current user's Run entries and your Startup folder) can be deleted. A copy of each deleted item is kept in the data folder (the newest 30), and a "Deleted" tab restores it to the same place. Restoring never replaces an item that exists now.
