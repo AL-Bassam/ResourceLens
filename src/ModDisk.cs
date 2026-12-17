@@ -63,9 +63,10 @@ internal sealed class DiskFeature : IFeature
         {
             var d = info.FirstOrDefault(x => x.Number == n);
             var node = nodes.FirstOrDefault(x => x.Number == n);
-            var protocol = node is null ? DiskProtocol.None : DiskDriverFilter.Protocol(node.Service, node.Provider);
+            var protocol = node is null || node.StackProblem is not null ? DiskProtocol.None : DiskDriverFilter.Protocol(node.Service, node.Provider);
             string? reason = node is null ? "not-found"
                 : protocol != DiskProtocol.None ? null
+                : node.StackProblem is not null && DiskDriverFilter.Allowed(node.Service, node.Provider) ? "disk-filter"
                 : node.Service is null || node.Provider is null ? "unknown-driver" : "vendor-driver";
             object? health;
             lock (Gate) health = Last.GetValueOrDefault(n);
@@ -79,6 +80,7 @@ internal sealed class DiskFeature : IFeature
                 volumes = d?.Volumes ?? new List<string>(),
                 driver = node?.Service,
                 provider = node?.Provider,
+                stack = node?.StackProblem,
                 protocol = protocol switch { DiskProtocol.Nvme => "nvme", DiskProtocol.Ata => "ata", _ => null },
                 queryable = protocol != DiskProtocol.None,
                 // ATA pass-through needs an administrator handle; without one the read is not offered (no helper for it).
@@ -107,7 +109,8 @@ internal sealed class DiskFeature : IFeature
             catch (Exception ex) { crash = ex; }
             finally { lock (Gate) _busy = false; }   // a read that outlives the wait keeps the next one out until it ends
         }) { IsBackground = true, Name = "disk health" };
-        thread.Start();
+        try { thread.Start(); }
+        catch { lock (Gate) _busy = false; throw; }   // 6-م L4: the gate is only cleared by the thread, so a thread that never ran must clear it here
         object result;
         if (!thread.Join(WaitMs))
         {

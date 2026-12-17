@@ -27,6 +27,22 @@ internal static class DiskDriverFilter
     public static bool Allowed(string? service, string? provider) => Protocol(service, provider) != DiskProtocol.None;
 
     /// <summary>
+    /// The disk's own driver stack, which a query passes through before the controller's driver (6-م, M1): the disk
+    /// node's function driver must be Microsoft's <c>disk</c>, and every filter on it (device and class, upper and
+    /// lower) must be one Windows ships for disks. Null = fine; otherwise the reason ("disk-driver:X", "filter:X",
+    /// "unreadable"). A null list means the filters could not be read, which is refused like an unknown filter.
+    /// </summary>
+    public static string? StackProblem(string? diskService, string? diskProvider, IReadOnlyList<string>? filters)
+    {
+        if (!AsciiEquals(diskService, "disk") || !AsciiEquals(diskProvider, "microsoft"))
+            return "disk-driver:" + (diskService ?? "?");
+        if (filters is null) return "unreadable";
+        foreach (var f in filters)
+            if (!AsciiEquals(f, "partmgr") && !AsciiEquals(f, "ehstorclass")) return "filter:" + f;
+        return null;
+    }
+
+    /// <summary>
     /// The bus Windows reports for the disk must fit its driver (STORAGE_BUS_TYPE: 17 NVMe; 11 SATA, 3 ATA): a disk
     /// that claims one thing and sits behind another is not queried.
     /// </summary>
@@ -103,7 +119,7 @@ internal static class NvmeHealthParser
     {
         if (log.Length != NvmeHealthLog.LogSize) throw new ArgumentException("an NVMe health log is 512 bytes");
         static double C(ReadOnlySpan<byte> l, int at) => (double)BinaryPrimitives.ReadUInt128LittleEndian(l.Slice(at, 16));
-        static int? Celsius(int kelvin) => kelvin == 0 ? null : kelvin - 273;
+        static int? Celsius(int kelvin) => kelvin == 0 || kelvin - 273 is < -60 or > 200 ? null : kelvin - 273;   // 6-م L9: 0xFFFF K is not 65262 °C
         var sensors = new int?[8];
         for (int i = 0; i < 8; i++) sensors[i] = Celsius(BinaryPrimitives.ReadUInt16LittleEndian(log.Slice(200 + i * 2, 2)));
         return new NvmeHealthLog(

@@ -46,6 +46,15 @@ internal static partial class SelfTest
             foreach (var provider in new string?[] { null, "", "Intel", "Intel Corporation", "Samsung Electronics Co., Ltd", "AMD", "Advanced Micro Devices, Inc.",
                          "Microsoft ", " Microsoft", "Microsoft Corporation", "Microsoft\0", "Micrоsoft" /* Cyrillic o */, "MICROSOFT2", "Microsof" })
                 c.That($"right driver, other provider refused: {good} / \"{provider ?? "null"}\"", DiskDriverFilter.Protocol(good, provider) == DiskProtocol.None);
+        // 6-م M1: the disk's own stack
+        c.That("stack: Microsoft disk, no filters = fine", DiskDriverFilter.StackProblem("disk", "Microsoft", new string[0]) is null);
+        c.That("stack: partmgr + EhStorClass (any case) = fine", DiskDriverFilter.StackProblem("Disk", "MICROSOFT", new[] { "partmgr", "EhStorClass", "PARTMGR" }) is null);
+        c.That("stack: unreadable filters refused", DiskDriverFilter.StackProblem("disk", "Microsoft", null) == "unreadable");
+        foreach (var bad in new[] { "PrimoCache", "rapidcache", "DcsDf", "partmgr2", "xpartmgr", "", "ehstor" })
+            c.That($"stack: filter \"{bad}\" refused", DiskDriverFilter.StackProblem("disk", "Microsoft", new[] { "partmgr", bad }) == "filter:" + bad);
+        foreach (var (svc, prov) in new[] { ("disk", "Contoso"), ("disk", null), ("vendordisk", "Microsoft"), (null, "Microsoft"), ("disk2", "Microsoft"), ("", "Microsoft") })
+            c.That($"stack: function driver {svc ?? "null"} / {prov ?? "null"} refused", DiskDriverFilter.StackProblem(svc, prov, new string[0])?.StartsWith("disk-driver:") == true);
+        c.That("NVMe temperature 0xFFFF K is not shown (6-م L9)", NvmeHealthParser.Parse(NvmeLog(0, 0xFFFF, 100, 10, 1)).TemperatureC is null);
         c.That("Allowed() = Protocol() != None", DiskDriverFilter.Allowed("stornvme", "Microsoft") && !DiskDriverFilter.Allowed("iaStorVD", "Microsoft") && !DiskDriverFilter.Allowed("stornvme", "Intel"));
         c.That("bus: NVMe needs bus 17", DiskDriverFilter.BusFits(DiskProtocol.Nvme, 17) && !DiskDriverFilter.BusFits(DiskProtocol.Nvme, 11) && !DiskDriverFilter.BusFits(DiskProtocol.Nvme, 7) && !DiskDriverFilter.BusFits(DiskProtocol.Nvme, -1));
         c.That("bus: ATA needs SATA (11) or ATA (3)", DiskDriverFilter.BusFits(DiskProtocol.Ata, 11) && DiskDriverFilter.BusFits(DiskProtocol.Ata, 3) && !DiskDriverFilter.BusFits(DiskProtocol.Ata, 17) && !DiskDriverFilter.BusFits(DiskProtocol.Ata, 7) && !DiskDriverFilter.BusFits(DiskProtocol.Ata, 15));

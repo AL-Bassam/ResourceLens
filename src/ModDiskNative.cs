@@ -6,7 +6,7 @@ namespace ResourceLens;
 /// <summary>A physical disk as the device tree shows it: its number and its controller's driver (no health data).</summary>
 /// <param name="Service">The controller's driver service name (the disk's parent device node), null when unreadable.</param>
 /// <param name="Provider">That driver's provider, null when unreadable.</param>
-internal sealed record DiskNode(int Number, string? Service, string? Provider);
+internal sealed record DiskNode(int Number, string? Service, string? Provider, string? StackProblem = null);
 
 /// <summary>What one health read returned, before parsing. <see cref="Error"/> null = the pages below are filled.</summary>
 internal sealed class DiskRaw
@@ -73,7 +73,7 @@ internal static unsafe class DiskIo
             int n = NumberOf(e.Path, 0);
             if (n is < 0 or > MaxDisk || list.Any(x => x.Number == n)) continue;
             var (service, provider) = ControllerDriver(e.DevInst);
-            list.Add(new DiskNode(n, service, provider));
+            list.Add(new DiskNode(n, service, provider, DiskStack(e.DevInst)));
         }
         return list.OrderBy(d => d.Number).ToList();
     }
@@ -168,6 +168,8 @@ internal static unsafe class DiskIo
             r.Detail = service;
             return null;
         }
+        // The disk's own stack, which the query passes through first (6-م M1): Microsoft's disk driver, known filters only.
+        if (DiskStack(match.DevInst) is { } stack) { r.Error = "disk-filter"; r.Detail = stack; return null; }
         var h = CreateFileW(match.Path, access, ShareReadWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
         if (h.IsInvalid)
         {
@@ -183,6 +185,10 @@ internal static unsafe class DiskIo
         int bus = BusType(h);
         if (again != number) { h.Dispose(); r.Error = "not-found"; return null; }
         if (!DiskDriverFilter.BusFits(protocol, bus)) { h.Dispose(); r.Error = "bus"; r.Detail = bus.ToString(); return null; }
+        // The device tree once more, now that the handle is open (6-م L1): same controller driver, same clean disk stack.
+        var (service2, provider2) = ControllerDriver(match.DevInst);
+        if (service2 != service || provider2 != provider || DiskStack(match.DevInst) is not null)
+        { h.Dispose(); r.Error = "driver-changed"; return null; }
         return new Target(h, protocol, service!, provider!);
     }
 
@@ -296,6 +302,50 @@ internal static unsafe class DiskIo
         return (Text(parent, DevpkeyService), Text(parent, DevpkeyDriverProvider));
     }
 
+    /// <summary>
+    /// What is wrong with the disk node's own driver stack, or null when it is Microsoft's disk driver with known filters
+    /// only (<see cref="DiskDriverFilter.StackProblem"/>). Reads the node's service and provider, its device-level upper
+    /// and lower filters, and the disk class's upper and lower filters. Anything unreadable counts as a problem.
+    /// </summary>
+    static string? DiskStack(int devInst)
+    {
+        var filters = new List<string>();
+        foreach (var key in new[] { DevpkeyUpperFilters, DevpkeyLowerFilters })
+        {
+            var l = TextList(devInst, key);
+            if (l is null) return DiskDriverFilter.StackProblem(Text(devInst, DevpkeyService), Text(devInst, DevpkeyDriverProvider), null);
+            filters.AddRange(l);
+        }
+        try
+        {
+            using var cls = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e967-e325-11ce-bfc1-08002be10318}");
+            if (cls is null) return "unreadable";
+            foreach (var name in new[] { "UpperFilters", "LowerFilters" })
+            {
+                object? v = cls.GetValue(name);
+                if (v is null) continue;
+                if (v is not string[] arr) return "unreadable";
+                filters.AddRange(arr.Where(s => s.Length > 0));
+            }
+        }
+        catch { return "unreadable"; }
+        return DiskDriverFilter.StackProblem(Text(devInst, DevpkeyService), Text(devInst, DevpkeyDriverProvider), filters);
+    }
+
+    /// <summary>A string-list property (DEVPROP_TYPE_STRING_LIST) of a device node: empty when not set, null when unreadable.</summary>
+    static List<string>? TextList(int devInst, DEVPROPKEY key)
+    {
+        const int Max = 4096;
+        byte* buf = stackalloc byte[Max];
+        int size = Max;
+        int cr = CM_Get_DevNode_PropertyW(devInst, ref key, out uint type, buf, ref size, 0);
+        if (cr == 0x25 /* CR_NO_SUCH_VALUE */) return new List<string>();
+        if (cr != 0 || type != 0x2012 /* DEVPROP_TYPE_STRING_LIST */ || size > Max || size % 2 != 0) return null;
+        return new string((char*)buf, 0, size / 2).Split('\0', StringSplitOptions.RemoveEmptyEntries).ToList();
+    }
+
+    static readonly DEVPROPKEY DevpkeyUpperFilters = new() { fmtid = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), pid = 20 };
+    static readonly DEVPROPKEY DevpkeyLowerFilters = new() { fmtid = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), pid = 21 };
     static readonly DEVPROPKEY DevpkeyService = new() { fmtid = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), pid = 6 };
     static readonly DEVPROPKEY DevpkeyDriverProvider = new() { fmtid = new Guid("a8b865dd-2e3d-4094-ad97-e593a70c75d6"), pid = 9 };
 

@@ -21,6 +21,9 @@
     'dk.vt.bad': 'القرص يُبلغ عن مشكلة حرجة: انسخ بياناتك المهمة احتياطياً.',
     'dk.unsupported': 'غير مدعوم: مشغّل هذا القرص ({d}) ليس من مشغلات Windows المدمجة، ولم يُرسَل إليه أي استعلام.',
     'dk.unknownDriver': 'غير مدعوم: تعذّر التعرف على مشغّل هذا القرص، ولم يُرسَل إليه أي استعلام.',
+    'dk.diskFilter': 'غير مدعوم: على هذا القرص برنامج تشغيل وسيط ليس من Windows ({d})، فلم يُرسَل إليه استعلام صحة.',
+    'dk.err.disk-filter': 'على هذا القرص برنامج تشغيل وسيط ليس من Windows، فلم يُرسَل استعلام',
+    'dk.err.driver-changed': 'تغيّر مشغّل هذا القرص أثناء القراءة، فلم يُرسَل استعلام',
     'dk.notInTree': 'لم يُعثر على هذا القرص في شجرة الأجهزة، ولم يُرسَل إليه أي استعلام.',
     'dk.needsAdmin': 'قراءة صحة أقراص SATA تحتاج تشغيل ResourceLens بصلاحيات المسؤول، ولا يطلبها البرنامج لهذه القراءة.',
     'dk.failed': 'تعذّرت القراءة: {e}',
@@ -74,6 +77,9 @@
     'dk.vt.bad': 'The disk reports a critical problem: back up your important data.',
     'dk.unsupported': 'Not supported: this disk’s driver ({d}) is not one built into Windows, and no query was sent to it.',
     'dk.unknownDriver': 'Not supported: this disk’s driver could not be identified, and no query was sent to it.',
+    'dk.diskFilter': 'Not supported: a non-Windows filter driver sits on this disk ({d}), so no health query was sent to it.',
+    'dk.err.disk-filter': 'A non-Windows filter driver sits on this disk, so nothing was sent',
+    'dk.err.driver-changed': 'This disk’s driver changed during the read, so nothing was sent',
     'dk.notInTree': 'This disk was not found in the device tree, and no query was sent to it.',
     'dk.needsAdmin': 'Reading the health of SATA disks needs ResourceLens to run as administrator; the app does not ask for it for this reading.',
     'dk.failed': 'The reading failed: {e}',
@@ -175,7 +181,7 @@
     const badge = h?.ok ? `<span class="badge ${VERDICT_CLS[h.verdict] || 'info'} dk-verdict">${esc(t(`dk.v.${h.verdict}`))}</span>` : '';
     let body;
     if (!d.queryable) {
-      body = `<div class="note">${esc(d.reason === 'vendor-driver' ? t('dk.unsupported', { d: d.driver }) : d.reason === 'not-found' ? t('dk.notInTree') : t('dk.unknownDriver'))}</div>`;
+      body = `<div class="note">${esc(d.reason === 'vendor-driver' ? t('dk.unsupported', { d: d.driver }) : d.reason === 'disk-filter' ? t('dk.diskFilter', { d: d.stack || '' }) : d.reason === 'not-found' ? t('dk.notInTree') : t('dk.unknownDriver'))}</div>`;
     } else if (d.needsAdmin) {
       body = `<div class="note">${esc(t('dk.needsAdmin'))}</div>`;
     } else if (!h) {
