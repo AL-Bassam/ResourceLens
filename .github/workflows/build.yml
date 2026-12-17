@@ -7,7 +7,11 @@
 # - Actions are pinned to full commit SHAs (the comment gives the tag). Only official `actions/*` are used, plus
 #   `signpath/github-action-submit-signing-request` (SignPath's own action; the only way to submit to SignPath from
 #   Actions without hand-written REST calls), which runs only when the SignPath secrets/variables exist.
-# - Token rights: read-only everywhere; `contents: write` only in the release job, which runs on a tag push only.
+# - Token rights: read-only everywhere; the release job (a tag push only) adds `contents: write` (draft release) and
+#   `actions: read` (the SignPath action reads the run's artifacts).
+# - Signing (only when SignPath is configured) is TWO-STAGE and both files come from this one job on this one commit:
+#   the program ResourceLens.exe is published, signed, then the installer is built around the SIGNED program and signed.
+#   Two signing requests, each waits for a manual approval in SignPath.
 # - Nothing is published automatically: the release is created as a draft.
 # - `--check` is NOT run here (it needs a desktop session and WebView2 with a real window); `--selftest` is.
 name: build
@@ -85,31 +89,100 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
-    timeout-minutes: 150
+    # Two signing requests, each waiting up to 2 hours for a manual approval, plus two builds.
+    timeout-minutes: 330
     permissions:
       contents: write   # create the draft release and attach files: this job only
+      actions: read     # the SignPath action reads this run's artifacts (SignPath documents actions: read + contents: read)
     env:
-      # True only when all four SignPath settings exist (repository secret and variables). Otherwise the signing steps
-      # are skipped and the draft carries the unsigned installer.
-      SIGNING_CONFIGURED: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' && vars.SIGNPATH_SIGNING_POLICY_SLUG != '' }}
+      # True only when ALL SignPath settings exist (repository secret and variables, including BOTH artifact configurations:
+      # one for ResourceLens.exe, one for ResourceLens-Setup.exe). Otherwise the signing steps are skipped and the draft
+      # carries the unsigned installer built by the build job.
+      SIGNING_CONFIGURED: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' && vars.SIGNPATH_SIGNING_POLICY_SLUG != '' && vars.SIGNPATH_APP_ARTIFACT_CONFIGURATION_SLUG != '' && vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG != '' }}
+      # The text the signer certificate's subject must contain (checked after each signing request).
+      EXPECTED_SIGNER: ${{ vars.SIGNPATH_EXPECTED_SIGNER || 'SignPath Foundation' }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - name: Check out (for the version check and the scripts)
+      - name: Check out (for the version check, the build and the scripts)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      # ---- Not signing: the installer the build job made, unchanged ----
       - name: Download the unsigned installer
+        if: env.SIGNING_CONFIGURED != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: setup-unsigned
           path: unsigned
 
-      # Every signing request waits for a manual approval in SignPath (the project's signing policy requires it), so this step
-      # can take a long time: it waits up to 2 hours; if nobody approves in time, re-run the job.
-      - name: Sign the installer with SignPath
-        id: signpath
+      # ---- Signing, stage 1: the program (ResourceLens.exe) ----
+      # Both files are built in THIS job from the commit this run checked out: the program is published once here, signed,
+      # and that signed file (not a second build) is what the installer is built around in stage 2.
+      - name: Install .NET 10 SDK
+        if: env.SIGNING_CONFIGURED == 'true'
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish the program (stage 1)
+        if: env.SIGNING_CONFIGURED == 'true'
+        shell: pwsh
+        run: ./build-setup.ps1 -PublishOnly
+
+      - name: Upload the unsigned program
+        id: upload-app
+        if: env.SIGNING_CONFIGURED == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-for-signing
+          path: publish/ResourceLens.exe
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true   # a re-run of this job (after a missed approval) uploads again under the same name
+
+      # Every signing request waits for a manual approval in SignPath (the project's signing policy requires it), so each of
+      # the two signing steps can take a long time: it waits up to 2 hours; if nobody approves in time, re-run the job.
+      - name: Sign the program with SignPath (request 1 of 2)
+        id: signpath-app
+        if: env.SIGNING_CONFIGURED == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_APP_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.upload-app.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signed-app
+
+      - name: Check the signed program's signature
+        if: env.SIGNING_CONFIGURED == 'true'
+        shell: pwsh
+        run: ./.github/scripts/check-signature.ps1 -Path "$PWD/signed-app/ResourceLens.exe" -ExpectedSigner $env:EXPECTED_SIGNER | Out-Null
+
+      # ---- Signing, stage 2: the installer, built around the SIGNED program ----
+      - name: Build the installer around the signed program (stage 2)
+        if: env.SIGNING_CONFIGURED == 'true'
+        shell: pwsh
+        run: ./build-setup.ps1 -AppExe "$PWD/signed-app/ResourceLens.exe"
+
+      - name: Upload the unsigned installer
+        id: upload-setup
+        if: env.SIGNING_CONFIGURED == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: setup-for-signing
+          path: dist/ResourceLens-Setup.exe
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+      - name: Sign the installer with SignPath (request 2 of 2)
+        id: signpath-setup
         if: env.SIGNING_CONFIGURED == 'true'
         uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
         with:
@@ -118,21 +191,26 @@ jobs:
           project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
           signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
           artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
-          github-artifact-id: ${{ needs.build.outputs.setup-artifact-id }}
+          github-artifact-id: ${{ steps.upload-setup.outputs.artifact-id }}
           wait-for-completion: true
           wait-for-completion-timeout-in-seconds: 7200
-          output-artifact-directory: signed
+          output-artifact-directory: signed-setup
+
+      - name: Check the signed installer's signature
+        if: env.SIGNING_CONFIGURED == 'true'
+        shell: pwsh
+        run: ./.github/scripts/check-signature.ps1 -Path "$PWD/signed-setup/ResourceLens-Setup.exe" -ExpectedSigner $env:EXPECTED_SIGNER | Out-Null
 
       # The tag name reaches the scripts through the environment, never pasted into the script text (a tag name is not trusted).
-      - name: Prepare the release files (version check, signature check, SHA-256)
+      - name: Prepare the release files (version check, both signatures, SHA-256)
         shell: pwsh
         env:
           TAG: ${{ github.ref_name }}
-          SIGNING_OUTCOME: ${{ steps.signpath.outcome }}
         run: |
           $signed = ''
-          if ($env:SIGNING_OUTCOME -eq 'success') { $signed = "$PWD/signed" }
-          ./.github/scripts/prepare-release.ps1 -Tag $env:TAG -Unsigned "$PWD/unsigned" -Signed $signed -OutDir "$PWD/release"
+          $signedApp = ''
+          if ($env:SIGNING_CONFIGURED -eq 'true') { $signed = "$PWD/signed-setup"; $signedApp = "$PWD/signed-app" }
+          ./.github/scripts/prepare-release.ps1 -Tag $env:TAG -Unsigned "$PWD/unsigned" -Signed $signed -SignedApp $signedApp -OutDir "$PWD/release" -ExpectedSigner $env:EXPECTED_SIGNER | Out-Null
 
       - name: Create the DRAFT release
         shell: pwsh
