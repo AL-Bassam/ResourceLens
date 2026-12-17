@@ -3,6 +3,16 @@
 > يُحدَّث بعد كل مرحلة. كل رقم هنا نتيجة أمر نُفِّذ فعلاً، والأمر مذكور معه. ما لم يُنفَّذ مكتوب عنه «غير مُتحقَّق».
 > بيانات المستخدم خاصة: لا يظهر هنا إلا أحجام وأعداد.
 
+## 2026-12-17 — `--selftest-admin` للمرحلة 5 (مرفوعاً فعلاً)
+
+- شغّله المنسّق من البناء المدموج (`1fd6cf5`) بـ `Start-Process -Verb RunAs`؛ وافق المستخدم على طلب UAC بنفسه. الأمر: `ResourceLens.exe --selftest-admin --test-service=wmiApSrv`.
+- النتيجة: رمز الخروج 0، و`elevated helper (elevated): ok (20 checks passed)`، و`phase 5 helper operations (elevated): ok (33 checks passed)`، و RESULT OK.
+- ما نُفِّذ فعلاً: `service.starttype` لـ wmiApSrv بالأنواع الأربعة ثم إعادته إلى «يدوي» (رفض RpcSs → 13)؛ `firewall.block`/`unblock` لـ finger.exe (رفض svchost.exe → 13)؛ `startup.set` لعنصر HKLM ولاختصار كل المستخدمين (عنصر غير موجود → 14)؛ `tcp.close` لاتصال loopback فتحه الاختبار (0) ورفض اتصال لعملية أخرى (13).
+- التحقق بعده: wmiApSrv «Manual» و«Running» كما كان؛ لا قيم `ResourceLensTest*` في HKLM Run ولا StartupApproved، ولا ملفات في مجلد Startup لكل المستخدمين، ولا قواعد جدار حماية لـ finger.exe.
+- «غير مُتحقَّق» باقٍ: الرمز 16 لـ `tcp.close` بحساب مدير آخر (لا حساب ثانٍ)، ومسارات الواجهة عبر نافذة UAC حقيقية وإلغاؤها.
+
+---
+
 ## الحالة الآن
 
 | البند | القيمة |
