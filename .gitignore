@@ -2,6 +2,7 @@
 bin/
 obj/
 publish/
+publish-arm64/
 dist/
 setup/bin/
 setup/obj/

@@ -3,6 +3,69 @@
 > يُحدَّث بعد كل مرحلة. كل رقم هنا نتيجة أمر نُفِّذ فعلاً، والأمر مذكور معه. ما لم يُنفَّذ مكتوب عنه «غير مُتحقَّق».
 > بيانات المستخدم خاصة: لا يظهر هنا إلا أحجام وأعداد.
 
+## 2026-12-17 — المرحلة 8: التوزيع (Actions، التوقيع، ARM64، إشعار الإصدارات)
+
+> وكيل المرحلة 8 (Sonnet 5.5) على الفرع `worktree-agent-adc84a8c241d418c0` من `b38600b`. لم يُدفع شيء، ولم يُلمس `main` ولا الوسوم ولا رقم الإصدار (يبقى 1.6.0). لم يُقرأ شيء من Argus. لم يُستعمل `%LOCALAPPDATA%\ResourceLens`، ولم تُنسخ `rules.json` و`network.json` و`counters.json`، وحُذفت المجلدات المؤقتة.
+
+### ما بُني
+| البند | الكود/الوثيقة | الحالة |
+|---|---|---|
+| ت8.3 ARM64 | `build-setup-arm64.ps1`؛ `Sensors.Adl.Supported` عند `Sensors.cs` (إنشاء ADL) | بُني ونُشر على x64؛ **غير مُختبر** على ARM64 |
+| ت8.1 Actions | `.github/workflows/build.yml`، `.github/scripts/run-selftest.ps1`، `prepare-release.ps1`، `.github/selftest-runner-allow.txt` | **غير مُتحقَّق** (لم يعمل) |
+| ت8.2 التوقيع | `CODE_SIGNING_POLICY.md`، خطوة SignPath في وظيفة الإصدار | **غير مُتحقَّق** كله |
+| ت8.4 الإشعار | `UpdateChecker.cs`، `TrayUpdate.cs`، `AppSettingsUpdate.cs`، `ui/update.js`، `Api.cs` (3 دوال)، `SelfTestUpdate.cs`، `AppCheckUpdate.cs` | مبني ومُختبر؛ المسار الحي بطلب واحد |
+| وثائق | `RULES.md` 6.7 و1، `ARCHITECTURE.md` 17 و18، `README.md`/`README.en.md`، `docs/DEVELOPMENT.md`، `CHANGELOG.md`/`CHANGELOG.ar.md` (`## 1.7.0`)، `TASKS.md` | — |
+
+### ت8.3 — المكتبات الأصلية لـ ARM64 (من ناتج `dotnet publish -r win-arm64`، وآلة PE من الترويسة)
+| الحزمة | مكتبة أصلية | win-arm64 | الدليل |
+|---|---|---|---|
+| `Microsoft.Web.WebView2` 1.0.3485.44 | `WebView2Loader.dll` | **نعم** (146,496 بايت) | `runtimes/win-arm64/native`؛ آلة PE ‏`0xAA64` |
+| `SQLitePCLRaw.bundle_e_sqlite3` 3.0.5 (عبر `lib.e_sqlite3`) | `e_sqlite3.dll` | **نعم** (1,816,064 بايت) | في `bin/Release/net10.0-windows/win-arm64/`؛ آلة `0xAA64` |
+| `Microsoft.Data.Sqlite` 10.0.13 | لا (مُدارة؛ تستعمل e_sqlite3) | — | لا `runtimes` أصلية |
+| `System.Management` 10.0.0 | لا (مُدارة؛ `runtimes/win` مُدارة) | — | فقط `lib/net10.0` |
+
+- `build-setup-arm64.ps1`: 0 أخطاء؛ `publish-arm64\ResourceLens.exe` ‏56.8 MB (صورة ARM64 بآلة `0xAA64`، ‏R2R، مقلَّص)؛ `dist\ResourceLens-Setup-arm64.exe` ‏20.2 MB (21,225,472 بايت). **المثبّت**: مشروع `setup/` نفسه (AnyCPU على .NET 4.8) بحمولة ARM64 عبر `-p:PayloadPath` الموجود أصلاً، فلا تغيير في `setup/`؛ يبقى يشترط Windows 11 على ARM. نتج مثبّت ARM64 بلا تعديل كبير.
+- AMD ADL: `Adl.Supported` = المعمارية ليست ARM64/ARM، والاختبار في `--selftest` (المجموعة `update`، سطرا ADL). إزاحات الهياكل الثابتة (`ProcessScanner` وغيره) مكتوبة لـ x64؛ نموذج LLP64 نفسه في ARM64 فنفترضها صحيحة، **غير مُتحقَّق** إلا على جهاز ARM.
+- «غير مُختبر / untested» في `README.md` و`README.en.md` و`CHANGELOG` و`docs/DEVELOPMENT.md`.
+
+### ت8.1 — سير العمل (ملخص)
+- المحفّزات: دفع (كل فرع + وسوم `v*`)، طلب سحب، يدوي. `permissions: contents: read` عاماً؛ `contents: write` في وظيفة **release** وحدها (وسم `v*` فقط).
+- **build** (`windows-latest`): `checkout` ← `setup-dotnet` 10.0.x ← `build-setup.ps1` ← SHA-256 ← `--selftest` (مجلد بيانات فارغ، تسامح فقط مع ما في ملف السماح، وملخص بما تُخطّي) ← رفع `selftest-report` و`setup-unsigned`.
+- **release**: يتحقق الوسم = `<Version>` ← SignPath إن وُجدت الأسرار ← `prepare-release.ps1` (فحص صحة التوقيع إن جرى، SHA-256، ملاحظات) ← `gh release create --draft --verify-tag`. لا نشر تلقائي.
+- الإجراءات المثبَّتة (SHA الإيداع الكامل من `git ls-remote`، كلها وسوم خفيفة فالـ SHA هو الإيداع): `actions/checkout` ‏`3d3c42e5aac5ba805825da76410c181273ba90b1` (v7.0.1)؛ `actions/setup-dotnet` ‏`0f4a354dd5547a28c70b7853dbd95d5b67886e73` (v6.1.0)؛ `actions/upload-artifact` ‏`cf430e030ddbb5b0abf93d22962f4752f3646cd9` (v7.0.2)؛ `actions/download-artifact` ‏`9000827ccba6bdab643e8b6fd33ac0654aef8333` (v8.0.2)؛ **الوحيد غير الرسمي** `signpath/github-action-submit-signing-request` ‏`f6fab66967157cd0cb21458b70a4dcf0d0c273eb` (v3.3): إجراء SignPath نفسها، لا بديل عنه دون استدعاء REST يدوي، ولا يعمل إلا بوجود أسرارها. أسماء مدخلاته قُرئت من `action.yml` عند ذلك الـ SHA.
+- التحقق المحلي: محلل js-yaml (مثبَّت أصلاً ضمن حزم npm العامة للجهاز، لم يُثبَّت شيء) يقرأ الملف؛ فحص آلي أن كل `uses` مثبّت بـ SHA من 40 خانة؛ `Parser.ParseFile` لـ PowerShell على الملفات الثلاثة وعلى كل نص `run:` = 0 أخطاء؛ `prepare-release.ps1` شُغّل على المثبّت المبني (يرفض وسماً مخالفاً للإصدار، وينتج `.sha256` بصيغة `sha256sum`)؛ `run-selftest.ps1` شُغّل بمتغيرات تحاكي المشغّل (RESULT OK، مجموعات 11، المتخطّى: فحص تسرب MCP لغياب `history.db`). **غير مُتحقَّق**: كل ما يتعلق بـ GitHub نفسه (صلاحيات، `windows-latest` و.NET 10، `gh`، السلوك الدقيق لـ artifacts المتعددة الملفات، وما يفشل في `--selftest` على مشغّل بلا عتاد: ملف السماح فارغ عمداً).
+
+### ت8.2 — ما على المستخدم (لا شيء منه نُفِّذ)
+1. التقديم إلى SignPath Foundation (برنامج المصدر المفتوح) بمستودع `AL-Bassam/ResourceLens` وملف `CODE_SIGNING_POLICY.md`، وتأكيد أسماء الأدوار فيه (المؤلفون/المراجعون/المعتمِدون: «AL-Bassam» مكان محجوز).
+2. تفعيل المصادقة الثنائية على GitHub وعلى SignPath لكل صاحب دور.
+3. في SignPath: إنشاء المشروع بـ slug، و**Artifact Configuration** لملف zip يحوي `ResourceLens-Setup.exe` (مثلاً `<zip-file><pe-file path="ResourceLens-Setup.exe"><authenticode-sign/></pe-file></zip-file>`)، وسياسة توقيع للإصدارات تشترط **موافقة يدوية**، وربط المصدر (Trusted Build System: GitHub) بالمستودع.
+4. في المستودع (Settings ← Secrets and variables ← Actions): السر `SIGNPATH_API_TOKEN`؛ والمتغيرات `SIGNPATH_ORGANIZATION_ID` و`SIGNPATH_PROJECT_SLUG` و`SIGNPATH_SIGNING_POLICY_SLUG` (و`SIGNPATH_ARTIFACT_CONFIGURATION_SLUG` إن لزم).
+5. عند كل إصدار: دفع الوسم، ثم **الموافقة على طلب التوقيع** في SignPath خلال ساعتين (وإلا تعاد الوظيفة)، ثم قراءة المسودة ونشرها يدوياً.
+6. قرار معلّق: توقيع `ResourceLens.exe` نفسه (لا المثبّت فقط) يحتاج مرحلتين وتقسيم `build-setup.ps1`؛ بدونه تبقى س23 قائمة.
+
+### ت8.4 — تصميم الإشعار (التفاصيل في `ARCHITECTURE.md` 17)
+- `UpdateCheck` مغلق افتراضياً؛ طلب GET واحد إلى `https://api.github.com/repos/AL-Bassam/ResourceLens/releases/latest` عند البدء (بعد 45 ثانية) ثم مرة كل 7 أيام؛ يُسجَّل وقت المحاولة قبل الطلب؛ «افحص الآن» بفاصل 30 ثانية ويعمل والمفتاح محفوظ مفعّلاً.
+- الأمان: مضيف واحد، تحويلات حتى 2 لنفس المضيف فقط، مهلة 10 ث، سقف 256 KB، بلا كوكيز/اعتماد/جسم، `User-Agent: ResourceLens/<الإصدار>`، كل فشل صامت؛ `html_url` يُفتح فقط إن بدأ بـ `https://github.com/AL-Bassam/ResourceLens/releases/` وإلا يُبنى من الوسم؛ الصفحة لا ترسل عنواناً؛ لا تنزيل ولا تشغيل. `Process.Start` الجديد الوحيد: `UpdateChecker.OpenReleasePage` (للمراجعة في 9-أمني).
+- حماية الاختبار: في مجلد بيانات اختبار لا يصل الطلب للشبكة إلا بـ `RESOURCELENS_UPDATE_LIVE=1`.
+- **طلبات حية: 1 فقط** (تشغيل `--check` بمجلد بيانات فارغ مؤقت و`RESOURCELENS_UPDATE_LIVE=1`، فاستدعى «افحص الآن» مرة؛ عدّاد البرنامج `1 sent`): الجواب `{"status":"same","version":"1.6.0","current":"1.6.0"}`، أي أن المسار الحي (TLS، الترويسات، السقف، القراءة) يعمل مع الإصدار المنشور الحالي. **لم تُختبر حياً**: حالة `newer` على الشبكة (تغطيها العيّنات الثابتة)، والبالون وفتح المتصفح (لم يُشغَّلا آلياً حتى لا يُفتح المتصفح للمستخدم): «غير مُتحقَّق».
+
+### ت8.5 — معايير الإنجاز (الكود عند الالتزام `475ef92`؛ لا تغيير فيه بعده، والتغيير اللاحق وثائق فقط)
+| # | الأمر | النتيجة |
+|---|---|---|
+| 1 | `powershell -ExecutionPolicy Bypass -File build-setup.ps1` | 0 أخطاء، 0 تحذيرات (عدا MSB3277 المعروف)؛ `publish\ResourceLens.exe` ‏51.7 MB؛ `dist\ResourceLens-Setup.exe` ‏21.3 MB؛ SHA-256 ‏`bb21d05b222f423bd3055fe147f08ce41367bb1a56b0683149237e7866b0a1b2` |
+| 2 | `ResourceLens.exe --check=…` على نسخة جديدة من `rl-baseline-data` (بلا rules/network/counters) | **0 FAIL**، 555 سطر ok، سطر `ui:` فيه `"errors":[]` و29 مخططاً؛ ترحيل v4→v5 مع نسخة احتياطية؛ سطور `update` كلها ok (الجسر والواجهة؛ 0 طلب والمفتاح مغلق). لم يلزم تكرار. |
+| 3 | `--selftest` على نسخة جديدة من `rl-baseline-data` | **RESULT OK**، رمز الخروج 0؛ `update: ok (131 checks passed)`؛ بقية المجموعات: inputs 55، pause 18، elevated helper 150، schema backup 45، process management 95، history 77، background 93، mcp 79، phase 5 helper operations 86، phase 6 disk health 223 |
+| 4 | `--bench` | **لم يُنفَّذ**: لا تغيير على مسار العينة؛ المؤقت الجديد يعمل كل 10 دقائق ويقرأ إعداداً. «غير مُتحقَّق» بقياس |
+| 5 | ترقية من 1.4.2 | مغطاة بـ `--check` على `rl-baseline-data` (المخطط 4 ← 5). مفاتيح الإعدادات الجديدة الثلاثة (`updateCheck=false`, `updateLastCheck=0`, `updateNotifiedTag=""`) تُقرأ افتراضية من ملف قديم (اختبار في `--selftest` و`--check`) |
+| 6 | التوثيق | هذا القسم و`TASKS.md` |
+
+- الوثائق الجديدة والمعدَّلة: انظر الجدول أعلاه. حُذفت كل المجلدات المؤقتة (`rl-st-*`، `rl-w8-*`، `rl-live-*`، `rl-ci-*`، `rl-w8s-*`) وتقارير `%TEMP%` الخاصة.
+
+### غير مُتحقَّق (ملخص)
+GitHub Actions كله؛ SignPath كله؛ ARM64 (لم يُشغَّل)؛ حالة `newer` حياً، والبالون، وفتح المتصفح؛ `--bench`؛ ما يفشل في `--selftest` على مشغّل GitHub.
+
+---
+
 ## 2026-12-17 — اختبار الترقية ورفع الإصدار إلى 1.6.0
 
 - **الترقية من 1.5.0:** بُني 1.5.0 من الوسم `v1.5.0` (`git archive` خارج OneDrive ثم `dotnet publish`؛ النسخة 1.5.0، 50.1 MB). شُغّل `--check` لـ 1.5.0 على نسخة جديدة من `rl-baseline-data` (ترحيل v4→v5 مع نسخة احتياطية، 355 ok، 0 FAIL)، ثم `--check` لـ 1.6.0 على المجلد نفسه: `schema: v5 -> v5, backup none`، و526 ok، و0 FAIL، و`errors: []`. التقويم يرى الخمسة عشر يوماً نفسها. `--selftest` على المجلد نفسه: RESULT OK.
@@ -31,9 +94,9 @@
 |---|---|
 | التاريخ | 2026-12-17 |
 | الإصدار في المستودع | **1.6.0** منشور (`main` = `afa857e`، الوسم `v1.6.0`، إصدار GitHub Latest) |
-| المرحلة | 0–7 منتهية مع 6-م؛ `--selftest-admin` للمرحلة 5 نجح مرفوعاً |
+| المرحلة | 0–7 منتهية مع 6-م؛ `--selftest-admin` للمرحلة 5 نجح مرفوعاً؛ **المرحلة 8 مبنية على فرع الوكيل** (غير مدموجة بعد، ومسارا Actions والتوقيع «غير مُتحقَّق») |
 | كود التطبيق | معدَّل في المراحل 1–7؛ **المخطط 5** (لا تغيير منذ 1.5.0) |
-| التالي | 1.7.0: المرحلتان 8 و9، بعد قرار المستخدم في س2 (فحص التحديثات) |
+| التالي | دمج المرحلة 8، ثم 1.7.0: المرحلة 9 (9-أمني ثم 9-اتساق) |
 
 ---
 

@@ -80,10 +80,27 @@ internal sealed class Api(TrayApp app)
         "exportEstimate" => new Exporter(app.Store, app.Queries, app.Settings).Estimate(L(p, "from"), L(p, "to"), p.TryGetProperty("titles", out var et) && et.GetBoolean()),
         "clearData" => Clear(),
         "saveSettings" => SaveSettings(p),
+        // ---- phase 8: the optional update notice (UpdateChecker.cs). No parameter names an address: the page can only open what a check found.
+        "updateState" => UpdateState(false),
+        "updateCheckNow" => UpdateState(true),
+        "updateOpen" => new { ok = app.Updates.Last is { Status: UpdateStatus.Newer } r && UpdateChecker.OpenReleasePage(r.Url) },
         _ => Features.Query(method, p), // add-on modules (network, rules, counters)
     };
 
     object Clear() { app.Store.ClearAll(); return true; }
+
+    /// <summary>
+    /// What the update notice knows. <paramref name="check"/> asks GitHub once (only if the switch is on and the last attempt is not
+    /// within <see cref="UpdateChecker.ManualGapMs"/>); this runs off the UI thread and waits for the short, time-limited request.
+    /// </summary>
+    object UpdateState(bool check)
+    {
+        var s = app.Settings;
+        var u = app.Updates;
+        var r = check ? u.RunAsync(true).GetAwaiter().GetResult() : u.Last;
+        var status = !s.UpdateCheck ? "off" : r is null || r.Status == UpdateStatus.Off ? "none" : r.Status.ToString().ToLowerInvariant();
+        return new { enabled = s.UpdateCheck, lastCheck = s.UpdateLastCheck, busy = u.Busy, status, version = r?.Version ?? "", current = UpdateChecker.Current.ToString(3) };
+    }
 
     // One shared 1-second sampler for the Performance page; dropped a minute after the page stops asking.
     static PerfMonitor? _perf;
@@ -172,6 +189,7 @@ internal sealed class Api(TrayApp app)
         next.AcpiNotice = now.AcpiNotice;
         next.LegacyTaskNotice = now.LegacyTaskNotice;
         next.KeepAppOwned(now); // the widget's remembered positions
+        next.KeepUpdateOwned(now); // when the last update check ran, and which release was announced
         string? autostartError = app.ApplySettings(next);
         return new { settings = app.Settings, autostartError, autostartRunKey = Autostart.RunKeyEnabled(), hotkey = app.HotkeyStatus() };
     }

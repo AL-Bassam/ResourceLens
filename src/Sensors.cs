@@ -103,7 +103,7 @@ internal sealed unsafe class Sensors : IDisposable
             src.Add(acpi && _tz != IntPtr.Zero ? "pdh, acpi" : "pdh");
         }
         SensorHub.Step = "setup: amd-adl";
-        try { _adl = vendor ? Adl.TryCreate() : null; if (_adl is not null) src.Add("amd-adl"); } catch (Exception ex) { Log.Write("adl", ex); }
+        try { _adl = vendor && Adl.Supported ? Adl.TryCreate() : null; if (_adl is not null) src.Add("amd-adl"); } catch (Exception ex) { Log.Write("adl", ex); }
         SensorHub.Step = "setup: d3dkmt";
         var gpus = new List<GpuAdapter>();
         try
@@ -449,6 +449,12 @@ internal sealed unsafe class Sensors : IDisposable
         int _adapter = -1;
         const int OutputSize = 4 + 256 * 8;
         readonly byte[] _buf = new byte[OutputSize];
+
+        /// <summary>AMD's ADL library (atiadlxx.dll) is an x64 driver component: an ARM64 process never loads it (the ARM64 build, phase 8).</summary>
+        public static bool Supported => SupportedOn(System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture);
+
+        internal static bool SupportedOn(System.Runtime.InteropServices.Architecture arch) =>
+            arch is not (System.Runtime.InteropServices.Architecture.Arm64 or System.Runtime.InteropServices.Architecture.Arm);
 
         public static Adl? TryCreate()
         {

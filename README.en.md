@@ -106,11 +106,12 @@ ResourceLens starts with Windows as a standard user only. The "start with Window
 
 ## Privacy
 
-- All data is stored on the PC, in `%LOCALAPPDATA%\ResourceLens`. ResourceLens does not send data anywhere and contains no telemetry.
+- All data is stored on the PC, in `%LOCALAPPDATA%\ResourceLens`. ResourceLens does not send data anywhere and contains no telemetry, except for the connections listed below.
 - The title of the foreground window is recorded. This can be turned off in Settings.
 - Process command lines are stored to identify processes. Values that look like passwords or access tokens are masked.
 - Export files are created only on request and saved where you choose.
-- The only connection ResourceLens makes on its own is the reverse DNS lookup on the Network page: it asks the DNS server Windows uses for the name of each remote address in the connections table. It can be turned off in **Network › Network settings › Show host names**; then no such request is sent and addresses are shown as numbers only. "Search online" opens your browser when you ask for it.
+- The only two connections ResourceLens makes on its own: **(1) the reverse DNS lookup** on the Network page: it asks the DNS server Windows uses for the name of each remote address in the connections table. It can be turned off in **Network › Network settings › Show host names**; then no such request is sent and addresses are shown as numbers only. "Search online" opens your browser when you ask for it.
+- **(2) The new-version notice, which is off by default.** When you turn it on in **Settings › Privacy**, ResourceLens sends one HTTPS request to `https://api.github.com/repos/AL-Bassam/ResourceLens/releases/latest` at start and then at most once every 7 days (and when you press "Check now"), and compares the latest release number with yours. GitHub then learns your IP address and that the app checked; no identifier of your PC or account and no cookies are sent (the agent sent is only `ResourceLens/<version>`). **Nothing is downloaded or run**: if a newer release exists a notice appears, and the release page opens in your browser only when you click. Any failure of the check is silent. With the switch off, no such request is ever sent.
 - Startup items you delete are kept in `startup-deleted.json` in the data folder (the newest 30) so they can be restored.
 - The MCP server is off by default and works only over stdin/stdout with the app that starts it; it opens no network port.
 
@@ -121,6 +122,10 @@ The history uses about 4 MB per 1,000 snapshots. At the default interval of 5 se
 ## Building from source
 
 Install the [.NET 10 SDK](https://dotnet.microsoft.com/download) and run `build-setup.cmd`. It builds the application and the installer into `dist\ResourceLens-Setup.exe`. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the project layout and test options.
+
+**ARM64 (untested):** `build-setup-arm64.ps1` builds `dist\ResourceLens-Setup-arm64.exe` for Windows 11 PCs with ARM processors. It was built on an x64 PC and has never been run on ARM, so there is no guarantee it works; AMD ADL sensors are disabled in it.
+
+**Signing:** current releases are **not signed**, so SmartScreen may warn. See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md). Each release comes with a SHA-256 file to check the download.
 
 ## Feedback
 

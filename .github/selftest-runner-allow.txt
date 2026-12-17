@@ -1,0 +1,4 @@
+# Report lines of `ResourceLens.exe --selftest` that a GitHub-hosted runner genuinely cannot satisfy (no battery, no GPU,
+# no sensors, a virtual disk...). One regular expression per line, matched against a failing report line.
+# EMPTY ON PURPOSE until the first run on a runner shows what is really impossible there: add a pattern only with a
+# comment that says why. Nothing else is tolerated (.github/scripts/run-selftest.ps1).

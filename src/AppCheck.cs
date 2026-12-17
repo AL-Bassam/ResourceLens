@@ -155,6 +155,8 @@ internal static class AppCheck
                 AppCheckBg.RunApi(app, Call, Expect, sb, dir);
                 // ---- phase 7: the MCP switch through the bridge
                 AppCheckMcp.RunApi(app, Call, Expect, sb);
+                // ---- phase 8: the update notice through the bridge (nothing requested while off)
+                AppCheckUpdate.RunApi(app, Call, Expect, sb);
                 // ---- phase 5: services, startup and network management (refusals only: no Windows prompt)
                 AppCheckSys.RunApi(app, Call, Expect, sb);
                 // ---- phase 6: disk health (refusals, and the read-only query on disks the driver rule allows)
@@ -219,6 +221,7 @@ internal static class AppCheck
             await AppCheckHistory.RunUi(core, sb, dir);
             await AppCheckBg.Run(core, sb, dir);
             await AppCheckMcp.Run(core, sb, dir);
+            await AppCheckUpdate.Run(core, sb, dir);
             await AppCheckSys.Run(core, sb, dir);
             await AppCheckDisk.Run(core, sb, dir);
             // gaming overlay: show it, photograph its corner of the screen, hide it again

@@ -212,6 +212,8 @@ internal static partial class SelfTest
             ok &= CheckSys(sb);
             // Phase 6: disk health — the driver rule, the parsers on made-up pages, and the read-only query on allowed disks
             ok &= CheckDisk(sb);
+            // Phase 8: the optional update notice (answers, addresses, requests, schedule) and the ARM64 rule for AMD ADL
+            ok &= CheckUpdate(sb);
         }
         catch (Exception ex) { sb.AppendLine("EXCEPTION " + ex); ok = false; }
         sb.AppendLine(ok ? "RESULT OK" : "RESULT FAIL");

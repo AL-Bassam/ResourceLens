@@ -1,0 +1,144 @@
+# ResourceLens: build on every push and pull request; on a v* tag also make a DRAFT release.
+#
+# STATUS: غير مُتحقَّق (NOT VERIFIED). This file has never run: a workflow only runs after a push, and the project's
+# agents do not push. Syntax was checked only by reading and by parsing the PowerShell it calls. Expect to fix small
+# things on the first run (see docs/DEVELOPMENT.md, "CI and releases").
+#
+# - Actions are pinned to full commit SHAs (the comment gives the tag). Only official `actions/*` are used, plus
+#   `signpath/github-action-submit-signing-request` (SignPath's own action; the only way to submit to SignPath from
+#   Actions without hand-written REST calls), which runs only when the SignPath secrets/variables exist.
+# - Token rights: read-only everywhere; `contents: write` only in the release job, which runs on a tag push only.
+# - Nothing is published automatically: the release is created as a draft.
+# - `--check` is NOT run here (it needs a desktop session and WebView2 with a real window); `--selftest` is.
+name: build
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    name: build and selftest
+    runs-on: windows-latest
+    timeout-minutes: 45
+    outputs:
+      setup-artifact-id: ${{ steps.upload-setup.outputs.artifact-id }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install .NET 10 SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build the installer (build-setup.ps1)
+        shell: pwsh
+        run: ./build-setup.ps1
+
+      - name: Checksum of the unsigned installer
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash dist/ResourceLens-Setup.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$PWD/dist/ResourceLens-Setup.exe.sha256", "$hash  ResourceLens-Setup.exe`n", (New-Object Text.UTF8Encoding($false)))
+          "SHA-256 of the unsigned installer: $hash" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - name: Self-test (--selftest)
+        shell: pwsh
+        timeout-minutes: 20
+        run: ./.github/scripts/run-selftest.ps1 -Exe "$PWD/publish/ResourceLens.exe" -OutDir "$PWD/ci-out"
+
+      - name: Upload the self-test report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: selftest-report
+          path: ci-out/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload the installer (unsigned)
+        id: upload-setup
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: setup-unsigned
+          path: |
+            dist/ResourceLens-Setup.exe
+            dist/ResourceLens-Setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: draft release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    timeout-minutes: 150
+    permissions:
+      contents: write   # create the draft release and attach files: this job only
+    env:
+      # True only when all four SignPath settings exist (repository secret and variables). Otherwise the signing steps
+      # are skipped and the draft carries the unsigned installer.
+      SIGNING_CONFIGURED: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' && vars.SIGNPATH_SIGNING_POLICY_SLUG != '' }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Check out (for the version check and the scripts)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the unsigned installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: setup-unsigned
+          path: unsigned
+
+      # Every signing request waits for a manual approval in SignPath (the project's signing policy requires it), so this step
+      # can take a long time: it waits up to 2 hours; if nobody approves in time, re-run the job.
+      - name: Sign the installer with SignPath
+        id: signpath
+        if: env.SIGNING_CONFIGURED == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ needs.build.outputs.setup-artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signed
+
+      # The tag name reaches the scripts through the environment, never pasted into the script text (a tag name is not trusted).
+      - name: Prepare the release files (version check, signature check, SHA-256)
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+          SIGNING_OUTCOME: ${{ steps.signpath.outcome }}
+        run: |
+          $signed = ''
+          if ($env:SIGNING_OUTCOME -eq 'success') { $signed = "$PWD/signed" }
+          ./.github/scripts/prepare-release.ps1 -Tag $env:TAG -Unsigned "$PWD/unsigned" -Signed $signed -OutDir "$PWD/release"
+
+      - name: Create the DRAFT release
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create $env:TAG release/ResourceLens-Setup.exe release/ResourceLens-Setup.exe.sha256 `
+            --draft --verify-tag --title "ResourceLens $env:TAG" --notes-file release/release-notes.md
+          if ($LASTEXITCODE) { throw 'gh release create failed' }
