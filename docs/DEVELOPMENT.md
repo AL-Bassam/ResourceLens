@@ -20,6 +20,41 @@ This runs `build-setup.ps1`, which:
 
 For day-to-day work, `dotnet build` produces a Debug build in `bin\Debug`.
 
+## ARM64 (untested)
+
+`build-setup-arm64.ps1` publishes `win-arm64` into `publish-arm64\` and puts it in the same installer project, giving
+`dist\ResourceLens-Setup-arm64.exe`. It checks that the published exe is an ARM64 image. It was compiled and published on an
+x64 PC; **nothing has been run on ARM64**. AMD ADL (an x64 driver library) is skipped by an architecture check
+(`Sensors.Adl.Supported`). Native libraries: `e_sqlite3.dll` (SQLitePCLRaw lib 2.x/3.x) and `WebView2Loader.dll` both ship a
+`win-arm64` build in their NuGet packages (machine type 0xAA64 verified); the other packages are managed. The installer still
+requires Windows 11 on ARM.
+
+## CI and releases (not verified until its first run)
+
+`.github/workflows/build.yml` builds with `build-setup.ps1` on `windows-latest` for every push and pull request, runs
+`--selftest` (`.github/scripts/run-selftest.ps1`; `--check` is not run on the runner: it needs a desktop and a real WebView2
+window) and uploads the report and the installer. Pushing a tag `vX.Y.Z` (equal to `<Version>` in `ResourceLens.csproj`) also
+makes a **draft** GitHub release with `ResourceLens-Setup.exe` and `ResourceLens-Setup.exe.sha256`; publishing it is a manual step.
+Actions are pinned to commit SHAs; the token is read-only except in the release job. A self-test line that a runner genuinely cannot
+pass goes into `.github/selftest-runner-allow.txt` (empty for now) with a comment saying why.
+
+Signing (SignPath Foundation) is wired in but dormant: the release job signs only when the repository secret `SIGNPATH_API_TOKEN`
+and the variables `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG` and `SIGNPATH_SIGNING_POLICY_SLUG` exist (optional:
+`SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`). Steps for the owner: apply to SignPath Foundation (OSS), enable MFA on GitHub and SignPath,
+create the project with an artifact configuration for a zip holding `ResourceLens-Setup.exe` (e.g.
+`<zip-file><pe-file path="ResourceLens-Setup.exe"><authenticode-sign/></pe-file></zip-file>`), set the origin to this repository and
+the release signing policy to require manual approval, add the secret and variables, then approve each request in SignPath. Only the
+installer is signed; the `ResourceLens.exe` inside it is not signed separately. See `CODE_SIGNING_POLICY.md`. Every part of this is untested.
+
+## Update notice
+
+Off by default (`UpdateCheck`). With the switch on, `src/UpdateChecker.cs` is the only code that makes the one HTTPS request
+(`GET https://api.github.com/repos/AL-Bassam/ResourceLens/releases/latest`, at most every 7 days, 10 s timeout, 256 KB cap, no
+redirect off that host, generic `ResourceLens/<version>` agent). It only compares versions and can open a release page of this
+repository in the browser; it never downloads or runs anything. `--selftest` covers it with fixed JSON samples and a fake sender
+(no network). A test data folder (`RESOURCELENS_DATADIR`) never reaches GitHub unless `RESOURCELENS_UPDATE_LIVE=1` is set; with it,
+`--check` makes exactly one real request when it exercises "Check now".
+
 ## Test switches
 
 | Switch | What it does |
@@ -65,7 +100,7 @@ Combine it with `--check` to see how every page behaves without those readings.
   per-core CPU temperatures would need a kernel driver, which the project deliberately avoids.
 - NVIDIA's NVML is not used: polling it keeps a laptop's discrete GPU awake, and D3DKMT already provides its
   temperature and clocks.
-- The app is x64 only. On Windows 11 on ARM it runs under emulation (untested); the installer refuses Windows 10 on ARM.
+- The main build is x64. On Windows 11 on ARM it runs under emulation (untested); the installer refuses Windows 10 on ARM. An ARM64 build exists (`build-setup-arm64.ps1`, see "ARM64" below): untested.
 
 > **Running from inside another app:** an app packaged with MSIX (for example the Claude desktop app, or a Store
 > messaging app) redirects `%LOCALAPPDATA%` writes from programs it starts into its own private storage. ResourceLens
