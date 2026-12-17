@@ -173,7 +173,13 @@ internal static unsafe class RulesOs
         if (pid <= 4 || pid == (uint)Environment.ProcessId) return Result.Skipped;
         IntPtr h = Open(pid, created, PROCESS_TERMINATE, out var res);
         if (h == IntPtr.Zero) return res;
-        try { return TerminateProcess(h, 1) ? Result.Ok : Err(Marshal.GetLastWin32Error()); }
+        try
+        {
+            // Rules close only the user's own processes outside session 0, never a critical one: also when ResourceLens runs
+            // as administrator, where Windows alone would let it end other users' and the system's processes (security review 9).
+            if (ProcPolicy.OwnerRefusal(h, pid) is not null) return Result.Denied;
+            return TerminateProcess(h, 1) ? Result.Ok : Err(Marshal.GetLastWin32Error());
+        }
         finally { CloseHandle(h); }
     }
 

@@ -17,6 +17,20 @@ internal static class ProcTestChild
     /// <summary>A process that does nothing for ten minutes.</summary>
     public static Process Sleeper() => Start("Start-Sleep -Seconds 600", null);
 
+    /// <summary>A sleeper that has started a second sleeper (a small tree of the test's own programs).</summary>
+    public static Process SleeperWithChild() => Start(
+        "Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 600' -WindowStyle Hidden;" +
+        "Start-Sleep -Seconds 600", null);
+
+    /// <summary>True when the process is gone within <paramref name="ms"/> (or cannot be opened at all).</summary>
+    public static bool Ended(uint pid, uint ms)
+    {
+        IntPtr h = Native.OpenProcess(ProcNative.SYNCHRONIZE, false, pid);
+        if (h == IntPtr.Zero) return true;
+        try { return ProcNative.WaitForSingleObject(h, ms) == 0; }
+        finally { Native.CloseHandle(h); }
+    }
+
     /// <summary>A process with one top-level window (off screen, no taskbar button) that holds <paramref name="lockFile"/> open exclusively.</summary>
     public static Process WindowAndLock(string lockFile) => Start(WindowScript, lockFile);
 
@@ -135,6 +149,49 @@ internal static partial class SelfTest
                 return why is "critical" or "not-yours" or "access-denied" or "session0";
             }));
             foreach (var p in foreign) p.Dispose();
+
+            // ---- the owner rule shared with "End task" in the main table and the rules (they name a process by PID only)
+            c.That("an own program passes the owner rule", ProcPolicy.OwnerRefusal(h, spid) is null);
+            int readable0 = 0;
+            bool refused0 = true;
+            foreach (var p in Process.GetProcesses())
+                using (p)
+                {
+                    if (p.Id <= 4 || p.SessionId != 0) continue;
+                    IntPtr q0 = Native.OpenProcess(ProcNative.PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)p.Id);
+                    if (q0 == IntPtr.Zero) continue;
+                    try { readable0++; refused0 &= ProcPolicy.OwnerRefusal(q0, (uint)p.Id) is not null; }
+                    finally { Native.CloseHandle(q0); }
+                }
+            c.That($"every session-0 process is refused by the owner rule ({readable0} readable here)", refused0);
+            var ruled = ProcTestChild.Sleeper(); children.Add(ruled);
+            c.That("a rule still closes the user's own program", RulesOs.Kill((uint)ruled.Id, 0) == RulesOs.Result.Ok && ProcTestChild.Ended((uint)ruled.Id, 5000));
+            c.That("End task refuses ResourceLens itself", System.Text.Json.JsonSerializer.Serialize(ProcessControl.Kill(Environment.ProcessId, true)).Contains("\"error\":\"self\""));
+            // a tree that holds ResourceLens is refused: shown on the tree of this process's parent, without acting on it
+            IntPtr me = Native.OpenProcess(ProcNative.PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)Environment.ProcessId);
+            uint parentPid = me == IntPtr.Zero ? 0 : ProcNative.ParentOf(me);
+            if (me != IntPtr.Zero) Native.CloseHandle(me);
+            IntPtr pq = parentPid > 4 ? Native.OpenProcess(ProcNative.PROCESS_QUERY_LIMITED_INFORMATION, false, parentPid) : IntPtr.Zero;
+            long parentCreated = pq == IntPtr.Zero ? 0 : ProcNative.CreatedMs(pq);
+            if (pq != IntPtr.Zero) Native.CloseHandle(pq);
+            if (parentCreated > 0 && parentCreated <= ProcNative.SelfCreatedMs)
+                c.That("ResourceLens is found in its parent's tree", ProcessControl.Descendants(ProcessControl.Links(), parentPid, parentCreated).Exists(k => ProcPolicy.IsSelf(k.Pid)));
+            // "End process tree": the program and its child, each on its own checked handle
+            var tree = ProcTestChild.SleeperWithChild(); children.Add(tree);
+            var (tpid, tstart) = ProcTestChild.Id(tree);
+            uint grandchild = 0;
+            for (int i = 0; i < 150 && grandchild == 0; i++)
+            {
+                foreach (var k in ProcessControl.Descendants(ProcessControl.Links(), tpid, tstart))
+                {
+                    try { using var kp = Process.GetProcessById((int)k.Pid); if (kp.ProcessName.Equals("powershell", StringComparison.OrdinalIgnoreCase)) grandchild = k.Pid; }
+                    catch { }
+                }
+                if (grandchild == 0) Thread.Sleep(100);
+            }
+            c.That("a started program's own child is in its tree", grandchild != 0);
+            string ended = System.Text.Json.JsonSerializer.Serialize(ProcessControl.Kill((int)tpid, true));
+            c.That("End process tree ends the program and its child", ended.Contains("\"ok\":true") && ProcTestChild.Ended(tpid, 5000) && (grandchild == 0 || ProcTestChild.Ended(grandchild, 5000)), ended);
 
             // ---- owners (display)
             var self = ProcUsers.Of((uint)Environment.ProcessId, ProcNative.SelfCreatedMs);
