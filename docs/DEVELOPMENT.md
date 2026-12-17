@@ -39,12 +39,15 @@ Actions are pinned to commit SHAs; the token is read-only except in the release 
 pass goes into `.github/selftest-runner-allow.txt` (empty for now) with a comment saying why.
 
 Signing (SignPath Foundation) is wired in but dormant: the release job signs only when the repository secret `SIGNPATH_API_TOKEN`
-and the variables `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG` and `SIGNPATH_SIGNING_POLICY_SLUG` exist (optional:
-`SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`). Steps for the owner: apply to SignPath Foundation (OSS), enable MFA on GitHub and SignPath,
-create the project with an artifact configuration for a zip holding `ResourceLens-Setup.exe` (e.g.
-`<zip-file><pe-file path="ResourceLens-Setup.exe"><authenticode-sign/></pe-file></zip-file>`), set the origin to this repository and
-the release signing policy to require manual approval, add the secret and variables, then approve each request in SignPath. Only the
-installer is signed; the `ResourceLens.exe` inside it is not signed separately. See `CODE_SIGNING_POLICY.md`. Every part of this is untested.
+and the variables `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_SIGNING_POLICY_SLUG`,
+`SIGNPATH_APP_ARTIFACT_CONFIGURATION_SLUG` and `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG` exist (optional: `SIGNPATH_EXPECTED_SIGNER`, default
+`SignPath Foundation`). It signs **both** files in two stages, in the same job: publish and sign `ResourceLens.exe`
+(`build-setup.ps1 -PublishOnly`), then build the installer around the signed file (`build-setup.ps1 -AppExe <signed exe>`) and sign it;
+each request waits for a manual approval. Steps for the owner: apply to SignPath Foundation (OSS), enable MFA on GitHub and SignPath,
+create the project with **two** artifact configurations (a zip holding `ResourceLens.exe`, and a zip holding `ResourceLens-Setup.exe`;
+examples in `CODE_SIGNING_POLICY.md`), set the origin to this repository and the release signing policy to require manual approval,
+add the secret and variables, then approve both requests of each release in SignPath. The two DLLs the program unpacks to
+`%TEMP%` (`e_sqlite3.dll`, `WebView2Loader.dll`) are not signed by the project. See `CODE_SIGNING_POLICY.md`. Every part of this is untested.
 
 ## Update notice
 
