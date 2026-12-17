@@ -157,6 +157,7 @@ public sealed partial class AppSettings
         if (PausedUntil < -1 || (PausedUntil > 0 && PausedUntil <= now)) PausedUntil = 0;
         else if (PausedUntil > now + RecordingPause.LongestTimedMs) PausedUntil = now + RecordingPause.LongestTimedMs;
         NormalizeBg(); // tray icon, widget, hotkey (AppSettingsBg.cs)
+        NormalizeUpdate(); // the optional update notice (AppSettingsUpdate.cs)
     }
 
     public const int MaxTitleExcludedApps = 200;

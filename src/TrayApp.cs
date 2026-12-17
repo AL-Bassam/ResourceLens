@@ -75,7 +75,7 @@ internal sealed partial class TrayApp : ApplicationContext
         _watchdog.Start();
 
         _tray.DoubleClick += (_, _) => ShowWindow();
-        _tray.BalloonTipClicked += (_, _) => ShowWindow();
+        _tray.BalloonTipClicked += (_, _) => BalloonClicked();
         BuildMenu();
         if (RecordingPause.State(_settings).Paused) RefreshPause();
 
@@ -105,6 +105,7 @@ internal sealed partial class TrayApp : ApplicationContext
 
         _hotkey = new HotkeyWindow(() => _ui.BeginInvoke(ToggleOverlay), () => _ui.BeginInvoke(ShowWindow));
         UpdateOverlay();
+        StartUpdateChecks(); // the optional update notice (off by default; TrayUpdate.cs)
         StartupTrace.Ready();
 
         if (openWindow) ShowWindow();
@@ -465,6 +466,7 @@ internal sealed partial class TrayApp : ApplicationContext
 
     void ShowBalloon(string title, string body)
     {
+        _balloonAction = null;
         _tray.BalloonTipTitle = (Ar ? "استهلاك مرتفع: " : "High usage: ") + title;
         _tray.BalloonTipText = body;
         _tray.BalloonTipIcon = ToolTipIcon.Warning;
@@ -473,6 +475,7 @@ internal sealed partial class TrayApp : ApplicationContext
 
     void ShowNotice(string title, string body)
     {
+        _balloonAction = null;
         _tray.BalloonTipTitle = title;
         _tray.BalloonTipText = body.Length > 250 ? body[..250] + "…" : body;
         _tray.BalloonTipIcon = ToolTipIcon.Info;
@@ -545,6 +548,7 @@ internal sealed partial class TrayApp : ApplicationContext
             _showWait.Unregister(null);
             _exitWait.Unregister(null);
             _watchdog.Dispose();
+            _updateTimer?.Dispose();
             _overlay?.Dispose();
             _hotkey.Dispose();
             DisposeBackground();
