@@ -10,7 +10,7 @@ New-version notice
 - Settings → Privacy has a new switch, "New-version notice", **off by default**. When you turn it on, ResourceLens asks GitHub (`api.github.com`, one HTTPS request) for the latest release at start and then at most once every 7 days, and shows a tray notice if a newer release exists; clicking it opens the release page in your browser. "Check now" does the same on request and works only while the switch is on and saved. GitHub learns your IP address and that the app checked; nothing else is sent (no identifier, no cookies). Nothing is ever downloaded or run, and a failed check is silent.
 
 Build and release
-- The project now builds on GitHub Actions on every push and pull request, and a version tag makes a **draft** release with the installer and a SHA-256 file. Releases are not signed yet; `CODE_SIGNING_POLICY.md` describes the signing arrangement planned with SignPath Foundation.
+- The project now builds on GitHub Actions on every push and pull request, and a version tag makes a **draft** release with the installer and a SHA-256 file. Releases are not signed yet; `CODE_SIGNING_POLICY.md` describes the signing arrangement planned with SignPath Foundation, in which both `ResourceLens.exe` and the installer are signed.
 - An ARM64 build script (`build-setup-arm64.ps1`) for Windows 11 on ARM. **Untested**: it was built on an x64 PC and has never been run on ARM. AMD ADL sensors are disabled in it.
 
 ## 1.6.0
