@@ -14,6 +14,8 @@ namespace ResourceLens;
 /// (nothing is deleted that could not be restored). The file is the user's, like the registry and the folder it
 /// describes, and any program of the user could edit it; a restore therefore validates every field again and can only
 /// ever write a Run value under HKCU or a new file directly in the user's Startup folder, never replacing one.
+/// Security review 9 (M3): both are refused while ResourceLens runs as administrator; a file is deleted or restored only
+/// if it is one of <see cref="FileTypes"/>, and only in the folder <see cref="StartupFolder"/> accepts.
 /// </summary>
 internal static class ModSysStartup
 {
@@ -112,13 +114,35 @@ internal static class ModSysStartup
             }).ToList();
     }
 
+    /// <summary>
+    /// The file types a restore may write into the Startup folder (and so the only ones deleted, since nothing is deleted
+    /// that could not be restored): shortcuts (.lnk, .url) — what installers and Windows put there — and the programs and
+    /// scripts that Windows runs from it directly (.exe, .bat, .cmd, .vbs). Not .dll, .sys, .cpl, .manifest, .config or
+    /// any other type another program loads from the folder it sits in; not .js, .wsf, .hta or .ps1 either (rare as real
+    /// startup items, common in attacks, and .ps1 does not even run from there). Security review 9, M3.
+    /// </summary>
+    static readonly HashSet<string> FileTypes = new(StringComparer.OrdinalIgnoreCase) { ".lnk", ".url", ".exe", ".bat", ".cmd", ".vbs" };
+
+    internal static bool FileTypeOk(string? name) => name is not null && FileTypes.Contains(Path.GetExtension(name));
+
+    /// <summary>
+    /// Delete and restore are refused while ResourceLens runs as administrator: the per-user Startup folder and Run key
+    /// belong to the user, and so do the settings that say where the folder is (User Shell Folders, in HKCU) and the
+    /// deleted-entries store. Any program of the user could point them at a system folder and let one click in the
+    /// elevated app write or delete a file there with administrator rights. These items never need elevation.
+    /// </summary>
+    internal static string? ElevationRefusal(bool elevated) => elevated ? "elevated" : null;
+
     /// <summary>"hkcu|&lt;value&gt;" or "folder|&lt;file&gt;" from the startup list: keep it in the store, then delete it.</summary>
-    public static object Delete(string id)
+    public static object Delete(string id) => Delete(id, Native.IsUserAnAdmin());
+
+    internal static object Delete(string id, bool elevated)
     {
         int bar = id.IndexOf('|');
         if (bar <= 0) return Fail("invalid");
         string source = id[..bar], name = id[(bar + 1)..];
         if (source == "hkcu" && name == OwnRunValue) return Fail("own");
+        if (ElevationRefusal(elevated) is { } high) return Fail(high);
         lock (Gate)
         {
             try
@@ -142,10 +166,13 @@ internal static class ModSysStartup
                 else if (source == "folder")
                 {
                     if (!FileNameOk(name)) return Fail("invalid");
-                    string dir = StartupApps.UserStartupFolder, path = Path.Combine(dir, name);
+                    if (!FileTypeOk(name)) return Fail("file-type");
+                    if (StartupFolder.Resolve(out string? why) is not { } dir) return Fail(why ?? "redirected");
+                    string path = Path.Combine(dir, name);
                     if (!InFolder(dir, path)) return Fail("invalid");
                     var info = new FileInfo(path);
                     if (!info.Exists) return Fail("not-found");
+                    if ((info.Attributes & FileAttributes.ReparsePoint) != 0) return Fail("redirected"); // a link: not read, not deleted
                     if (info.Length > MaxFileBytes) return Fail("too-large");
                     e.Data = Convert.ToBase64String(File.ReadAllBytes(path));
                     e.Approved = ApprovedBytes(StartupApps.UserApprovedFolder, name);
@@ -178,9 +205,15 @@ internal static class ModSysStartup
         Save(kept);
     }
 
-    /// <summary>Writes a kept entry back to the same per-user place. Never replaces an entry that exists now.</summary>
-    public static object Restore(string key)
+    /// <summary>
+    /// Writes a kept entry back to the same per-user place. Never replaces an entry that exists now, never while elevated,
+    /// and a file only of the types in <see cref="FileTypes"/>, directly in the Startup folder as Windows knows it.
+    /// </summary>
+    public static object Restore(string key) => Restore(key, Native.IsUserAnAdmin());
+
+    internal static object Restore(string key, bool elevated)
     {
+        if (ElevationRefusal(elevated) is { } high) return Fail(high);
         lock (Gate)
         {
             try
@@ -188,6 +221,7 @@ internal static class ModSysStartup
                 var list = Load();
                 var e = list.FirstOrDefault(x => x.Key == key);
                 if (e is null) return Fail("not-found");
+                if (e.Source == "folder" && !FileTypeOk(e.Name)) return Fail("file-type");
                 if (e.Source == "hkcu")
                 {
                     using var run = Registry.CurrentUser.CreateSubKey(StartupApps.UserRunKey, writable: true);
@@ -197,11 +231,21 @@ internal static class ModSysStartup
                 }
                 else
                 {
-                    string dir = StartupApps.UserStartupFolder, path = Path.Combine(dir, e.Name);
-                    if (!Directory.Exists(dir) || !InFolder(dir, path)) return Fail("invalid");
+                    if (StartupFolder.Resolve(out string? why) is not { } dir) return Fail(why ?? "redirected");
+                    string path = Path.Combine(dir, e.Name);
+                    if (!InFolder(dir, path)) return Fail("invalid");
                     if (File.Exists(path) || Directory.Exists(path)) return Fail("exists");
+                    // CreateNew fails on any name that exists, a dangling link included; the new file is then checked where it really is
                     using (var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        if (!StartupFolder.IsDirectlyIn(fs.SafeFileHandle, dir))
+                        {
+                            fs.Close();
+                            try { File.Delete(path); } catch { }
+                            return Fail("redirected");
+                        }
                         fs.Write(Bytes(e.Data, MaxFileBytes)!);
+                    }
                     RestoreApproved(StartupApps.UserApprovedFolder, e);
                 }
                 list.Remove(e);
@@ -258,4 +302,50 @@ internal static class ModSysStartup
         using var k = Registry.CurrentUser.CreateSubKey(key, writable: true);
         if (k.GetValue(e.Name) is null) k.SetValue(e.Name, b, RegistryValueKind.Binary);
     }
+}
+
+/// <summary>
+/// The per-user Startup folder that delete and restore may touch (security review 9, M3): the folder Windows names
+/// (SHGetKnownFolderPath, FOLDERID_Startup), on a local drive, inside the user's profile folder (which Windows takes from
+/// the machine's profile list, not from anything the user can edit), and really there: neither the folder nor any folder
+/// above it is a link or junction (its final path is the same path). Anything else is "redirected" and nothing is done.
+/// </summary>
+internal static class StartupFolder
+{
+    static readonly Guid FolderIdStartup = new("B97D20BB-F46A-4C97-BA10-5E3608430854");
+    static readonly Guid FolderIdProfile = new("5E6C858F-0E22-4760-9AFE-EA3317B67173");
+
+    [System.Runtime.InteropServices.DllImport("shell32.dll")]
+    static extern int SHGetKnownFolderPath(in Guid id, uint flags, IntPtr token, out IntPtr path);
+
+    static string? Known(Guid id)
+    {
+        int hr = SHGetKnownFolderPath(in id, 0, IntPtr.Zero, out IntPtr p);
+        try { return hr == 0 && p != IntPtr.Zero ? System.Runtime.InteropServices.Marshal.PtrToStringUni(p) : null; }
+        finally { if (p != IntPtr.Zero) System.Runtime.InteropServices.Marshal.FreeCoTaskMem(p); }
+    }
+
+    /// <summary>The folder, or null with the reason ("redirected" or "not-found").</summary>
+    public static string? Resolve(out string? why) => Check(Known(FolderIdStartup), Known(FolderIdProfile), out why);
+
+    /// <summary>The rule on its own (the self-test runs it on folders it makes itself).</summary>
+    internal static string? Check(string? folder, string? profile, out string? why)
+    {
+        why = "redirected";
+        if (!IconUtil.IsLocalFile(folder) || !IconUtil.IsLocalFile(profile)) return null;
+        string f, home;
+        try { f = Path.GetFullPath(folder).TrimEnd('\\'); home = Path.GetFullPath(profile).TrimEnd('\\'); }
+        catch { return null; }
+        if (!f.StartsWith(home + "\\", StringComparison.OrdinalIgnoreCase)) return null;
+        var info = new DirectoryInfo(f);
+        if (!info.Exists) { why = "not-found"; return null; }
+        if ((info.Attributes & FileAttributes.ReparsePoint) != 0) return null;
+        if (!string.Equals(IconUtil.FinalPath(f)?.TrimEnd('\\'), f, StringComparison.OrdinalIgnoreCase)) return null;
+        why = null;
+        return f;
+    }
+
+    /// <summary>The open file lies directly in <paramref name="dir"/> (where it really is, not where its name says).</summary>
+    public static bool IsDirectlyIn(Microsoft.Win32.SafeHandles.SafeFileHandle h, string dir) =>
+        IconUtil.FinalPath(h) is { } p && string.Equals(Path.GetDirectoryName(p), dir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
 }

@@ -385,7 +385,7 @@ internal static class StartupApps
     internal const string UserRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     internal const string UserApprovedRun = Approved + "Run";
     internal const string UserApprovedFolder = Approved + "StartupFolder";
-    internal static string UserStartupFolder => Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+    // The folder itself for delete / restore: StartupFolder.Resolve (ModSysStartup.cs), which checks where it really is.
 
     static string? ExeFromCommand(string cmd)
     {
