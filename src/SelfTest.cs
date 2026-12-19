@@ -141,6 +141,7 @@ internal static partial class SelfTest
             }
             ok &= CheckHelperElevated(sb, args.FirstOrDefault(a => a.StartsWith("--test-service="))?["--test-service=".Length..]);
             ok &= CheckSysElevated(sb, args);
+            ok &= CheckSecurity9Elevated(sb);
         }
         catch (Exception ex) { sb.AppendLine("EXCEPTION " + ex); ok = false; }
         sb.AppendLine(ok ? "RESULT OK" : "RESULT FAIL");
@@ -214,6 +215,12 @@ internal static partial class SelfTest
             ok &= CheckDisk(sb);
             // Phase 8: the optional update notice (answers, addresses, requests, schedule) and the ARM64 rule for AMD ADL
             ok &= CheckUpdate(sb);
+            // Security review 9: the owner rule on every process change (M1), security programs in the firewall (M2),
+            // startup delete / restore (M3), and local paths only (L1)
+            ok &= CheckOwnerChanges(sb);
+            ok &= CheckFirewallSecurity(sb);
+            ok &= CheckStartupRestore(sb);
+            ok &= CheckLocalPaths(sb);
         }
         catch (Exception ex) { sb.AppendLine("EXCEPTION " + ex); ok = false; }
         sb.AppendLine(ok ? "RESULT OK" : "RESULT FAIL");
