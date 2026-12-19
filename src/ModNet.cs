@@ -609,9 +609,11 @@ internal sealed class NetFeature : IFeature
     {
         if (name.Length == 0 && pid > 4 && Native.GetProcessPath(pid) is { } own) name = Path.GetFileName(own);
         if (name.Length == 0) return Fail("no-path");
-        if (ModNetFirewall.IsProtected(name)) return Fail("critical", name);
+        if (ModNetFirewall.IsProtected(name)) return Fail(ModNetFirewall.IsSecurityName(name) ? "security" : "critical", name);
         string? path = ExePath(name, pid);
         if (path is null) return Fail("no-path", name);
+        // the same rule the helper applies (it decides again): a registered security product, or another spelling of a protected file
+        if (ModNetFirewall.BlockRefusal(path) is { } why) return Fail(why, name);
         if (HelperFail(ElevatedClient.Run("firewall.block", path)) is { } bad) return bad;
         ModNetFirewall.List(fresh: true); // the helper changed the rules in another process: read them again
         Event("block", name, path);
@@ -635,7 +637,8 @@ internal sealed class NetFeature : IFeature
         if (_procs is { } procs)
             foreach (var p in procs)
                 if (p.Pid > 4 && p.Name.Equals(name, StringComparison.OrdinalIgnoreCase) && Native.GetProcessPath(p.Pid) is { } b && Match(b)) return b;
-        return Names(true).TryGetValue(name, out var i) && Match(i.Path) && File.Exists(i.Path) ? i.Path : null;
+        // a path from history: only a file on a local drive is looked at (a share would be connected to)
+        return Names(true).TryGetValue(name, out var i) && Match(i.Path) && IconUtil.IsLocalFile(i.Path) && File.Exists(i.Path) ? i.Path : null;
     }
 
     object ConfigView()

@@ -33,10 +33,13 @@ internal sealed class ProBalance(ProBalance.IOs os)
     // Processes Windows refused (or that turned out not to be normal priority): not retried while they live.
     readonly Dictionary<(uint, long), long> _skip = new();
     readonly Dictionary<string, int> _deniedNames = new(StringComparer.OrdinalIgnoreCase);
+    // Processes the owner rule refused (another user's, session 0, critical): skipped like the denied ones, listed apart.
+    readonly Dictionary<string, int> _refusedNames = new(StringComparer.OrdinalIgnoreCase);
 
     public int Restraints { get; private set; }
     public IEnumerable<Entry> Active => _active.Values;
     public IReadOnlyDictionary<string, int> DeniedNames => _deniedNames;
+    public IReadOnlyDictionary<string, int> RefusedNames => _refusedNames;
 
     static string J(object o) => JsonSerializer.Serialize(o);
 
@@ -113,6 +116,11 @@ internal sealed class ProBalance(ProBalance.IOs os)
                 _skip[key] = s.Ts;
                 if (r == RulesOs.Result.Denied && (_deniedNames.Count < 50 || _deniedNames.ContainsKey(p.Name)))
                     _deniedNames[p.Name] = _deniedNames.GetValueOrDefault(p.Name) + 1;
+                if (r == RulesOs.Result.Refused)
+                {
+                    if (_refusedNames.Count < 50 || _refusedNames.ContainsKey(p.Name)) _refusedNames[p.Name] = _refusedNames.GetValueOrDefault(p.Name) + 1;
+                    ProcPolicy.NoteRefusal("probalance", p.Name);
+                }
             }
         }
     }
@@ -133,6 +141,7 @@ internal sealed class ProBalance(ProBalance.IOs os)
         foreach (var e in _active.Values.ToList()) Restore(e, ts, why, ref ev);
         _skip.Clear();
         _deniedNames.Clear();
+        _refusedNames.Clear();
     }
 
     /// <summary>A rule just set this process' priority: the rule wins, nothing to restore later.</summary>

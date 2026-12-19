@@ -156,18 +156,48 @@ internal static unsafe class ProcessControl
     public static object SetPriority(int pid, string level)
     {
         if (PriorityOf(level) is not { } cls) return Fail("invalid", "level");
+        IntPtr h = OpenToChange(pid, out var refused);
+        if (h == IntPtr.Zero) return refused!;
         try
         {
-            using var p = Process.GetProcessById(pid);
-            if (p.Id <= 4 || Critical.Contains(p.ProcessName)) return Fail("critical", p.ProcessName);
-            p.PriorityClass = cls;
-            return new { ok = true };
+            uint win = cls switch
+            {
+                ProcessPriorityClass.High => 0x80u, ProcessPriorityClass.AboveNormal => 0x8000u, ProcessPriorityClass.BelowNormal => 0x4000u,
+                ProcessPriorityClass.Idle => 0x40u, _ => 0x20u, /* HIGH, ABOVE_NORMAL, BELOW_NORMAL, IDLE, NORMAL _PRIORITY_CLASS */
+            };
+            return SetPriorityClass(h, win) ? new { ok = true } : Fail(Marshal.GetLastWin32Error() == 5 ? "access-denied" : "failed");
         }
-        catch (Exception ex) { return Fail(Code(ex), ex.Message); }
+        finally { Native.CloseHandle(h); }
     }
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    /// <summary>
+    /// Opens a process the main table names by PID for a change (priority, efficiency mode). Refused, on the handle that
+    /// is then used: ResourceLens itself, the critical processes (by name and by the kernel's flag), and every process that
+    /// is not the user's own or runs in session 0 (<see cref="ProcPolicy.OwnerRefusal"/>; an elevated ResourceLens would
+    /// otherwise be let through by the debug privilege). When Windows refuses the access, the rule is still read on a
+    /// query-only handle, so a process ResourceLens would refuse anyway is reported as such rather than as "needs admin".
+    /// </summary>
+    internal static IntPtr OpenToChange(int pid, out object? refused)
+    {
+        refused = null;
+        if (pid == Environment.ProcessId) { refused = Fail("self"); return IntPtr.Zero; }
+        if (pid <= 4) { refused = Fail("critical"); return IntPtr.Zero; }
+        IntPtr h = Native.OpenProcess(ProcNative.PROCESS_SET_INFORMATION | ProcNative.PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)pid);
+        bool full = h != IntPtr.Zero;
+        if (!full)
+        {
+            int err = Marshal.GetLastWin32Error();
+            h = Native.OpenProcess(ProcNative.PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)pid);
+            if (h == IntPtr.Zero) { refused = Fail(err == 5 ? "access-denied" : "not-running"); return IntPtr.Zero; }
+        }
+        string image = ProcNative.ImageName(h) ?? "";
+        string name = image.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? image[..^4] : image;
+        string? why = Critical.Contains(name) ? "critical" : ProcPolicy.OwnerRefusal(h, (uint)pid) ?? (full ? null : "access-denied");
+        if (why is null) return h;
+        Native.CloseHandle(h);
+        refused = Fail(why, name);
+        return IntPtr.Zero;
+    }
 
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool SetProcessInformation(IntPtr h, int cls, void* info, int size);
@@ -178,9 +208,8 @@ internal static unsafe class ProcessControl
     /// <summary>Windows 11 Efficiency mode for another process: EcoQoS + idle priority (exactly what Task Manager does).</summary>
     public static object SetEfficiency(int pid, bool on)
     {
-        if (pid <= 4 || pid == Environment.ProcessId) return Fail("critical");
-        IntPtr h = OpenProcess(0x0200 /* PROCESS_SET_INFORMATION */, false, pid);
-        if (h == IntPtr.Zero) return Fail(Marshal.GetLastWin32Error() == 5 ? "access-denied" : "not-running");
+        IntPtr h = OpenToChange(pid, out var refused);
+        if (h == IntPtr.Zero) return refused!;
         try
         {
             uint* st = stackalloc uint[3];
@@ -227,7 +256,8 @@ internal static class StartupApps
                         entries.Add((n, cmd, ExeFromCommand(cmd)));
                     }
                 }
-                else if (s.Folder is not null && Directory.Exists(s.Folder))
+                // a Startup folder redirected to a share is not opened (listing it would connect to the server)
+                else if (s.Folder is not null && IconUtil.IsLocalFile(s.Folder) && Directory.Exists(s.Folder))
                 {
                     foreach (var f in Directory.GetFiles(s.Folder))
                     {
@@ -249,7 +279,10 @@ internal static class StartupApps
                 }
                 catch { }
                 string? publisher = null, descr = null;
-                if (path is not null && File.Exists(path))
+                // The program a Run value or a shortcut names is looked at only on a local drive: a UNC or WebDAV path, or a
+                // drive mapped to a share, would open a connection (with the user's NTLM credentials) just by listing the
+                // page. Such an item is shown without publisher and description (security review 9, L1).
+                if (IconUtil.IsLocalFile(path) && File.Exists(path))
                 {
                     try
                     {
@@ -336,7 +369,7 @@ internal static class StartupApps
                 // a file name only: no folder part, no "..", and the file lies directly in the common Startup folder
                 if (entry.IndexOfAny(new[] { '\\', '/', ':' }) >= 0 || entry is "." or ".." || entry.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
                     return ElevatedHelper.BadArgument;
-                exists = s.Folder is not null && File.Exists(Path.Combine(s.Folder, entry));
+                exists = s.Folder is not null && IconUtil.IsLocalFile(s.Folder) && File.Exists(Path.Combine(s.Folder, entry));
             }
             if (!exists) return ElevatedHelper.Gone;
             if (dryRun) return ElevatedHelper.Ok;
@@ -352,7 +385,7 @@ internal static class StartupApps
     internal const string UserRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     internal const string UserApprovedRun = Approved + "Run";
     internal const string UserApprovedFolder = Approved + "StartupFolder";
-    internal static string UserStartupFolder => Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+    // The folder itself for delete / restore: StartupFolder.Resolve (ModSysStartup.cs), which checks where it really is.
 
     static string? ExeFromCommand(string cmd)
     {
@@ -477,10 +510,31 @@ internal static class ServicesInfo
             if (raw.StartsWith('@'))
             {
                 var sb = new StringBuilder(1024);
-                res = SHLoadIndirectString(raw, sb, sb.Capacity, IntPtr.Zero) == 0 ? sb.ToString() : null;
+                // "@\\server\x.dll,-1" is not loaded: SHLoadIndirectString would reach the share (L1)
+                res = LocalIndirect(raw) is { } local && SHLoadIndirectString(local, sb, sb.Capacity, IntPtr.Zero) == 0 ? sb.ToString() : null;
             }
             return DescrCache[name] = res;
         }
+    }
+
+    /// <summary>
+    /// The indirect string to hand to SHLoadIndirectString (which loads the file it names), or null: a file on a local
+    /// drive ("@%SystemRoot%\system32\x.dll,-101"), a bare file name that is in System32 (rewritten to that full path, so
+    /// the DLL search path — which may hold a share — is never walked), or a package resource with no file ("@{…}").
+    /// </summary>
+    internal static string? LocalIndirect(string raw)
+    {
+        if (raw.StartsWith("@{", StringComparison.Ordinal)) return raw;
+        string file = raw[1..], rest = "";
+        int comma = file.LastIndexOf(',');
+        if (comma > 0) { rest = file[comma..]; file = file[..comma]; }
+        file = Environment.ExpandEnvironmentVariables(file.Trim().Trim('"'));
+        if (file.Length > 0 && file.IndexOfAny(['\\', '/', ':']) < 0)
+        {
+            string sys = Path.Combine(Environment.SystemDirectory, file);
+            return File.Exists(sys) ? "@" + sys + rest : null;
+        }
+        return IconUtil.IsLocalFile(file) ? raw : null;
     }
 
 }

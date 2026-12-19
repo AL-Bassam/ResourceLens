@@ -19,9 +19,47 @@ internal static unsafe class ModNetFirewall
         "lsaiso.exe", "svchost.exe", "dwm.exe", "fontdrvhost.exe", "MsMpEng.exe", "audiodg.exe", "ResourceLens.exe",
     };
 
+    /// <summary>
+    /// Microsoft's security programs, by exact image name (security review 9, M2): Defender Antivirus and its network
+    /// inspection, Defender for Endpoint (Sense), Windows Security and SmartScreen, System Guard, and Sysinternals Sysmon.
+    /// Cutting their network off blinds the protection (no signatures, no cloud checks, no reports to the organisation).
+    /// Third-party products are recognised through Windows Security Center (<see cref="SecurityProducts"/>).
+    /// </summary>
+    static readonly HashSet<string> SecurityExes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "MsMpEng.exe", "MsMpEngCP.exe", "NisSrv.exe", "MpDefenderCoreService.exe", "MpCmdRun.exe",
+        "MsSense.exe", "SenseIR.exe", "SenseCncProxy.exe", "SenseNdr.exe", "SenseTVM.exe", "SenseCE.exe",
+        "SecurityHealthService.exe", "SecurityHealthSystray.exe", "SecurityHealthHost.exe", "smartscreen.exe", "SgrmBroker.exe",
+        "Sysmon.exe", "Sysmon64.exe", "Sysmon64a.exe",
+    };
+
     /// <summary>Kernel pseudo-processes have no .exe name and no program path a rule could match.</summary>
     public static bool IsProtected(string name) =>
-        Protected.Contains(name) || !name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+        Protected.Contains(name) || SecurityExes.Contains(name) || !name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>One of Microsoft's security programs, by exact image name (not a part of the name).</summary>
+    public static bool IsSecurityName(string name) => SecurityExes.Contains(name);
+
+    /// <summary>
+    /// Why a program may not be blocked, or null: "critical" (Windows itself, by name), "security" (a security program: a
+    /// name above, or an executable of — or beside — an antivirus / firewall product registered in Windows Security Center).
+    /// The path is checked as given and as Windows resolves it (links, junctions and 8.3 short names followed), so another
+    /// spelling of a protected file is still that file.
+    /// </summary>
+    public static string? BlockRefusal(string path) => BlockRefusal(path, IconUtil.FinalPath(path), SecurityProducts.Hosts);
+
+    /// <summary>The rule on its own, with the product lookup passed in (for the self-test).</summary>
+    internal static string? BlockRefusal(string path, string? resolved, Func<string, bool> isProduct)
+    {
+        foreach (var p in resolved is null || resolved.Equals(path, StringComparison.OrdinalIgnoreCase) ? new[] { path } : new[] { path, resolved })
+        {
+            string name = Path.GetFileName(p);
+            if (SecurityExes.Contains(name)) return "security";
+            if (Protected.Contains(name) || !name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return "critical";
+            if (isProduct(p)) return "security";
+        }
+        return null;
+    }
 
     public readonly record struct Result(bool Ok, string? Error = null, string? Detail = null);
 
@@ -41,16 +79,22 @@ internal static unsafe class ModNetFirewall
         && path.IndexOfAny(Path.GetInvalidPathChars()) < 0 && !path.Contains('%') && !path.Contains('"') && path.Trim() == path
         && ExeNameLooksValid(Path.GetFileName(path));
 
-    /// <summary>The helper's firewall.block: the file must exist and not be one of Windows' own; then the two rules.</summary>
+    /// <summary>
+    /// The helper's firewall.block: a file on a local drive (a network path is never opened), not one of Windows' own and
+    /// not a security program (<see cref="BlockRefusal"/>: exit code 13, decided here in the helper itself, whatever the
+    /// page checked); the file must exist; then the two rules.
+    /// </summary>
     public static int HelperBlock(string path, bool dryRun)
     {
         if (!BlockPathLooksValid(path)) return ElevatedHelper.BadArgument;
         string name = Path.GetFileName(path);
         if (IsProtected(name)) return ElevatedHelper.Protected;
+        if (!IconUtil.IsLocalFile(path)) return ElevatedHelper.BadArgument;
+        if (BlockRefusal(path) is not null) return ElevatedHelper.Protected;
         if (!File.Exists(path)) return ElevatedHelper.Gone;
         if (dryRun) return ElevatedHelper.Ok;
         var r = Block(name, path);
-        return r.Ok ? ElevatedHelper.Ok : r.Error == "critical" ? ElevatedHelper.Protected : r.Error == "no-path" ? ElevatedHelper.Gone : ElevatedHelper.Failed;
+        return r.Ok ? ElevatedHelper.Ok : r.Error is "critical" or "security" ? ElevatedHelper.Protected : r.Error == "no-path" ? ElevatedHelper.Gone : ElevatedHelper.Failed;
     }
 
     /// <summary>The helper's firewall.unblock: removes only the rules named "ResourceLens block: &lt;name&gt;".</summary>
@@ -68,7 +112,9 @@ internal static unsafe class ModNetFirewall
     public static Result Block(string name, string path)
     {
         if (!Native.IsUserAnAdmin()) return new(false, "access");
-        if (IsProtected(name)) return new(false, "critical", name);
+        if (IsProtected(name)) return new(false, IsSecurityName(name) ? "security" : "critical", name);
+        if (!IconUtil.IsLocalFile(path)) return new(false, "no-path", path);
+        if (BlockRefusal(path) is { } why) return new(false, why == "security" ? "security" : "critical", name);
         if (!Path.IsPathFullyQualified(path) || path.Contains('"') || !File.Exists(path)
             || !Path.GetFileName(path).Equals(name, StringComparison.OrdinalIgnoreCase))
             return new(false, "no-path", path);
