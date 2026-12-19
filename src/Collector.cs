@@ -733,7 +733,8 @@ public sealed class Collector : IDisposable
         try
         {
             path = Native.GetProcessPath(pid);
-            if (path is not null && File.Exists(path))
+            // a program started from a share (or a mapped network drive): its version and icon are not read (L1)
+            if (IconUtil.IsLocalFile(path) && File.Exists(path))
             {
                 try
                 {

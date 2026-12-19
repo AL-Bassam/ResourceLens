@@ -256,7 +256,8 @@ internal static class StartupApps
                         entries.Add((n, cmd, ExeFromCommand(cmd)));
                     }
                 }
-                else if (s.Folder is not null && Directory.Exists(s.Folder))
+                // a Startup folder redirected to a share is not opened (listing it would connect to the server)
+                else if (s.Folder is not null && IconUtil.IsLocalFile(s.Folder) && Directory.Exists(s.Folder))
                 {
                     foreach (var f in Directory.GetFiles(s.Folder))
                     {
@@ -278,7 +279,10 @@ internal static class StartupApps
                 }
                 catch { }
                 string? publisher = null, descr = null;
-                if (path is not null && File.Exists(path))
+                // The program a Run value or a shortcut names is looked at only on a local drive: a UNC or WebDAV path, or a
+                // drive mapped to a share, would open a connection (with the user's NTLM credentials) just by listing the
+                // page. Such an item is shown without publisher and description (security review 9, L1).
+                if (IconUtil.IsLocalFile(path) && File.Exists(path))
                 {
                     try
                     {
@@ -365,7 +369,7 @@ internal static class StartupApps
                 // a file name only: no folder part, no "..", and the file lies directly in the common Startup folder
                 if (entry.IndexOfAny(new[] { '\\', '/', ':' }) >= 0 || entry is "." or ".." || entry.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
                     return ElevatedHelper.BadArgument;
-                exists = s.Folder is not null && File.Exists(Path.Combine(s.Folder, entry));
+                exists = s.Folder is not null && IconUtil.IsLocalFile(s.Folder) && File.Exists(Path.Combine(s.Folder, entry));
             }
             if (!exists) return ElevatedHelper.Gone;
             if (dryRun) return ElevatedHelper.Ok;
@@ -506,10 +510,31 @@ internal static class ServicesInfo
             if (raw.StartsWith('@'))
             {
                 var sb = new StringBuilder(1024);
-                res = SHLoadIndirectString(raw, sb, sb.Capacity, IntPtr.Zero) == 0 ? sb.ToString() : null;
+                // "@\\server\x.dll,-1" is not loaded: SHLoadIndirectString would reach the share (L1)
+                res = LocalIndirect(raw) is { } local && SHLoadIndirectString(local, sb, sb.Capacity, IntPtr.Zero) == 0 ? sb.ToString() : null;
             }
             return DescrCache[name] = res;
         }
+    }
+
+    /// <summary>
+    /// The indirect string to hand to SHLoadIndirectString (which loads the file it names), or null: a file on a local
+    /// drive ("@%SystemRoot%\system32\x.dll,-101"), a bare file name that is in System32 (rewritten to that full path, so
+    /// the DLL search path — which may hold a share — is never walked), or a package resource with no file ("@{…}").
+    /// </summary>
+    internal static string? LocalIndirect(string raw)
+    {
+        if (raw.StartsWith("@{", StringComparison.Ordinal)) return raw;
+        string file = raw[1..], rest = "";
+        int comma = file.LastIndexOf(',');
+        if (comma > 0) { rest = file[comma..]; file = file[..comma]; }
+        file = Environment.ExpandEnvironmentVariables(file.Trim().Trim('"'));
+        if (file.Length > 0 && file.IndexOfAny(['\\', '/', ':']) < 0)
+        {
+            string sys = Path.Combine(Environment.SystemDirectory, file);
+            return File.Exists(sys) ? "@" + sys + rest : null;
+        }
+        return IconUtil.IsLocalFile(file) ? raw : null;
     }
 
 }

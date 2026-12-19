@@ -635,7 +635,8 @@ internal sealed class NetFeature : IFeature
         if (_procs is { } procs)
             foreach (var p in procs)
                 if (p.Pid > 4 && p.Name.Equals(name, StringComparison.OrdinalIgnoreCase) && Native.GetProcessPath(p.Pid) is { } b && Match(b)) return b;
-        return Names(true).TryGetValue(name, out var i) && Match(i.Path) && File.Exists(i.Path) ? i.Path : null;
+        // a path from history: only a file on a local drive is looked at (a share would be connected to)
+        return Names(true).TryGetValue(name, out var i) && Match(i.Path) && IconUtil.IsLocalFile(i.Path) && File.Exists(i.Path) ? i.Path : null;
     }
 
     object ConfigView()
