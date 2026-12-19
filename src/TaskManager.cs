@@ -156,18 +156,48 @@ internal static unsafe class ProcessControl
     public static object SetPriority(int pid, string level)
     {
         if (PriorityOf(level) is not { } cls) return Fail("invalid", "level");
+        IntPtr h = OpenToChange(pid, out var refused);
+        if (h == IntPtr.Zero) return refused!;
         try
         {
-            using var p = Process.GetProcessById(pid);
-            if (p.Id <= 4 || Critical.Contains(p.ProcessName)) return Fail("critical", p.ProcessName);
-            p.PriorityClass = cls;
-            return new { ok = true };
+            uint win = cls switch
+            {
+                ProcessPriorityClass.High => 0x80u, ProcessPriorityClass.AboveNormal => 0x8000u, ProcessPriorityClass.BelowNormal => 0x4000u,
+                ProcessPriorityClass.Idle => 0x40u, _ => 0x20u, /* HIGH, ABOVE_NORMAL, BELOW_NORMAL, IDLE, NORMAL _PRIORITY_CLASS */
+            };
+            return SetPriorityClass(h, win) ? new { ok = true } : Fail(Marshal.GetLastWin32Error() == 5 ? "access-denied" : "failed");
         }
-        catch (Exception ex) { return Fail(Code(ex), ex.Message); }
+        finally { Native.CloseHandle(h); }
     }
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    /// <summary>
+    /// Opens a process the main table names by PID for a change (priority, efficiency mode). Refused, on the handle that
+    /// is then used: ResourceLens itself, the critical processes (by name and by the kernel's flag), and every process that
+    /// is not the user's own or runs in session 0 (<see cref="ProcPolicy.OwnerRefusal"/>; an elevated ResourceLens would
+    /// otherwise be let through by the debug privilege). When Windows refuses the access, the rule is still read on a
+    /// query-only handle, so a process ResourceLens would refuse anyway is reported as such rather than as "needs admin".
+    /// </summary>
+    internal static IntPtr OpenToChange(int pid, out object? refused)
+    {
+        refused = null;
+        if (pid == Environment.ProcessId) { refused = Fail("self"); return IntPtr.Zero; }
+        if (pid <= 4) { refused = Fail("critical"); return IntPtr.Zero; }
+        IntPtr h = Native.OpenProcess(ProcNative.PROCESS_SET_INFORMATION | ProcNative.PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)pid);
+        bool full = h != IntPtr.Zero;
+        if (!full)
+        {
+            int err = Marshal.GetLastWin32Error();
+            h = Native.OpenProcess(ProcNative.PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)pid);
+            if (h == IntPtr.Zero) { refused = Fail(err == 5 ? "access-denied" : "not-running"); return IntPtr.Zero; }
+        }
+        string image = ProcNative.ImageName(h) ?? "";
+        string name = image.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? image[..^4] : image;
+        string? why = Critical.Contains(name) ? "critical" : ProcPolicy.OwnerRefusal(h, (uint)pid) ?? (full ? null : "access-denied");
+        if (why is null) return h;
+        Native.CloseHandle(h);
+        refused = Fail(why, name);
+        return IntPtr.Zero;
+    }
 
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool SetProcessInformation(IntPtr h, int cls, void* info, int size);
@@ -178,9 +208,8 @@ internal static unsafe class ProcessControl
     /// <summary>Windows 11 Efficiency mode for another process: EcoQoS + idle priority (exactly what Task Manager does).</summary>
     public static object SetEfficiency(int pid, bool on)
     {
-        if (pid <= 4 || pid == Environment.ProcessId) return Fail("critical");
-        IntPtr h = OpenProcess(0x0200 /* PROCESS_SET_INFORMATION */, false, pid);
-        if (h == IntPtr.Zero) return Fail(Marshal.GetLastWin32Error() == 5 ? "access-denied" : "not-running");
+        IntPtr h = OpenToChange(pid, out var refused);
+        if (h == IntPtr.Zero) return refused!;
         try
         {
             uint* st = stackalloc uint[3];

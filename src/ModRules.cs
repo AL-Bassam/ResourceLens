@@ -103,8 +103,8 @@ internal sealed class RulesFeature : IFeature
 
     public RulesFeature() => _pbSkip = SkipBalance;
 
-    sealed class Tally { public int Matched, Applied, Denied, Failed, Killed, Limited; public uint Pid; }
-    sealed class Stats { public int Applied, Denied, Failed, Killed; public long Last; }
+    sealed class Tally { public int Matched, Applied, Denied, Failed, Killed, Limited, Refused; public uint Pid; }
+    sealed class Stats { public int Applied, Denied, Failed, Killed, Refused; public long Last; }
     sealed record NameRow(long Nid, string? Descr, bool Icon);
 
     sealed class BalanceOs : ProBalance.IOs
@@ -274,6 +274,7 @@ internal sealed class RulesFeature : IFeature
             case RulesOs.Result.Ok: if (kill) t.Killed++; else t.Applied++; break;
             case RulesOs.Result.Denied: t.Denied++; break;
             case RulesOs.Result.Failed: t.Failed++; break;
+            case RulesOs.Result.Refused: t.Refused++; break;
         }
     }
 
@@ -298,21 +299,30 @@ internal sealed class RulesFeature : IFeature
                 case RulesOs.Result.Ok: t.Limited++; break;
                 case RulesOs.Result.Denied: t.Denied++; break;
                 case RulesOs.Result.Failed: t.Failed++; break;
+                case RulesOs.Result.Refused: t.Refused++; break;
             }
     }
 
-    /// <summary>Counters for the rules table and one Activity line per rule and sample (not one per process).</summary>
+    /// <summary>
+    /// Counters for the rules table and one Activity line per rule and sample (not one per process). A process the owner
+    /// rule refuses (another user's, session 0, critical) is counted as refused, and noted once per program in errors.log.
+    /// </summary>
     void Report(ProcRule r, Tally t, long ts, ref List<RuleEvent>? ev)
     {
-        if (t.Applied + t.Denied + t.Failed + t.Killed + t.Limited == 0) return;
+        if (t.Applied + t.Denied + t.Failed + t.Killed + t.Limited + t.Refused == 0) return;
         if (!_stats.TryGetValue(r.Id, out var st)) _stats[r.Id] = st = new Stats();
-        st.Applied += t.Applied; st.Denied += t.Denied; st.Failed += t.Failed; st.Killed += t.Killed + t.Limited; st.Last = ts;
+        st.Applied += t.Applied; st.Denied += t.Denied; st.Failed += t.Failed; st.Killed += t.Killed + t.Limited; st.Refused += t.Refused; st.Last = ts;
         ev ??= new();
         uint pid = t.Matched == 1 ? t.Pid : 0;
         if (t.Killed > 0) ev.Add(new(ts, "kill", r.Name, pid, J(new { n = t.Killed })));
         if (t.Limited > 0) ev.Add(new(ts, "limit", r.Name, 0, J(new { n = t.Limited, limit = r.Limit })));
         if (t.Applied > 0) ev.Add(new(ts, "rule", r.Name, pid, J(new { n = t.Applied })));
         if (t.Denied + t.Failed > 0) ev.Add(new(ts, "denied", r.Name, pid, J(new { n = t.Denied, failed = t.Failed })));
+        if (t.Refused > 0)
+        {
+            ev.Add(new(ts, "refused", r.Name, pid, J(new { n = t.Refused })));
+            ProcPolicy.NoteRefusal("rules", r.Name);
+        }
     }
 
     /// <summary>After a rule is saved or switched on: apply it to its running processes now (from the last sample).</summary>
@@ -550,7 +560,7 @@ internal sealed class RulesFeature : IFeature
                 foreach (var p in _last)
                     if (count.TryGetValue(p.Name, out int c)) count[p.Name] = c + 1;
             rows = _cfg.Rules.Select(r => (r.Copy(), count[r.Name],
-                _stats.TryGetValue(r.Id, out var st) ? new Stats { Applied = st.Applied, Denied = st.Denied, Failed = st.Failed, Killed = st.Killed, Last = st.Last } : null)).ToList();
+                _stats.TryGetValue(r.Id, out var st) ? new Stats { Applied = st.Applied, Denied = st.Denied, Failed = st.Failed, Killed = st.Killed, Refused = st.Refused, Last = st.Last } : null)).ToList();
         }
         var info = NameInfo(rows.Select(x => x.Rule.Name));
         return new
@@ -563,7 +573,7 @@ internal sealed class RulesFeature : IFeature
                 {
                     r.Id, r.Name, r.Enabled, r.Priority, r.Cores, r.Efficiency, r.Io, r.Disallowed, r.Limit, r.PowerPlan, r.Created, r.Updated,
                     nid = ni?.Nid, descr = ni?.Descr, hasIcon = ni?.Icon ?? false, running = x.Running,
-                    stats = x.Stats is { } s ? new { s.Applied, s.Denied, s.Failed, s.Killed, s.Last } : null,
+                    stats = x.Stats is { } s ? new { s.Applied, s.Denied, s.Failed, s.Killed, s.Refused, s.Last } : null,
                 };
             }).ToList(),
             isAdmin = Native.IsUserAnAdmin(),
@@ -631,7 +641,7 @@ internal sealed class RulesFeature : IFeature
             Compile();
             _stats.Remove(r.Id);
             var t = ApplyRunning(r, Now, ref ev);
-            res = new { ok = true, id = r.Id, name = r.Name, matched = t.Matched, applied = t.Applied, denied = t.Denied, failed = t.Failed, killed = t.Killed + t.Limited };
+            res = new { ok = true, id = r.Id, name = r.Name, matched = t.Matched, applied = t.Applied, denied = t.Denied, failed = t.Failed, killed = t.Killed + t.Limited, refused = t.Refused };
         }
         if (ev is not null) WriteEvents(ev);
         return res;
@@ -666,7 +676,7 @@ internal sealed class RulesFeature : IFeature
                 Compile();
             }
             var t = r.Enabled && enabled != false ? ApplyRunning(r, Now, ref ev) : new Tally();
-            res = new { ok = true, matched = t.Matched, applied = t.Applied, denied = t.Denied, failed = t.Failed, killed = t.Killed + t.Limited };
+            res = new { ok = true, matched = t.Matched, applied = t.Applied, denied = t.Denied, failed = t.Failed, killed = t.Killed + t.Limited, refused = t.Refused };
         }
         if (ev is not null) WriteEvents(ev);
         return res;
@@ -677,7 +687,7 @@ internal sealed class RulesFeature : IFeature
         ProBalanceConfig cfg;
         List<(string Name, uint Pid, long Since, double Cpu, double Peak, string From, string To)> act;
         int session;
-        List<string> denied;
+        List<string> denied, refused;
         lock (_gate)
         {
             var c = _cfg.ProBalance;
@@ -690,6 +700,7 @@ internal sealed class RulesFeature : IFeature
                 .OrderByDescending(e => e.Item4).ToList();
             session = _pb.Restraints;
             denied = _pb.DeniedNames.Keys.Order(StringComparer.OrdinalIgnoreCase).ToList();
+            refused = _pb.RefusedNames.Keys.Order(StringComparer.OrdinalIgnoreCase).ToList();
         }
         long today = 0;
         try
@@ -710,7 +721,7 @@ internal sealed class RulesFeature : IFeature
                 info.TryGetValue(a.Name, out var ni);
                 return new { name = a.Name, pid = a.Pid, since = a.Since, cpu = a.Cpu, peak = a.Peak, from = a.From, to = a.To, nid = ni?.Nid, descr = ni?.Descr, hasIcon = ni?.Icon ?? false };
             }).ToList(),
-            today, session, denied,
+            today, session, denied, refused,
             isAdmin = Native.IsUserAnAdmin(),
         };
     }
@@ -738,7 +749,7 @@ internal sealed class RulesFeature : IFeature
     static readonly Dictionary<string, string> Groups = new()
     {
         ["balance"] = "'restrain','restore','pbOn','pbOff'",
-        ["rules"] = "'rule','denied','kill','limit'",
+        ["rules"] = "'rule','denied','refused','kill','limit'",
         ["power"] = "'plan','planRestore'",
     };
 

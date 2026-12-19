@@ -11,7 +11,8 @@ namespace ResourceLens;
 /// </summary>
 internal static unsafe class RulesOs
 {
-    public enum Result { Ok, Denied, Gone, Failed, Skipped }
+    /// <summary>Denied: Windows refused (needs administrator). Refused: ResourceLens's own owner rule (another user's, session 0, critical).</summary>
+    public enum Result { Ok, Denied, Gone, Failed, Skipped, Refused }
 
     const uint PROCESS_TERMINATE = 0x0001, PROCESS_SET_INFORMATION = 0x0200, PROCESS_QUERY_INFORMATION = 0x0400,
         PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
@@ -73,35 +74,38 @@ internal static unsafe class RulesOs
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool GetExitCodeProcess(IntPtr h, out uint code);
 
-    /// <summary>Opens a process only if it is still the running instance that was sampled.</summary>
+    /// <summary>
+    /// Opens a process only if it is still the running instance that was sampled, and only if ResourceLens may change it:
+    /// the user's own, outside session 0, not critical (<see cref="ProcPolicy.OwnerRefusalCached"/>, on this handle). An
+    /// elevated ResourceLens holds the debug privilege, so Windows alone would let rules and ProBalance change other users'
+    /// and the system's processes (security review 9, M1). A refused process is <see cref="Result.Refused"/>.
+    /// </summary>
     static IntPtr Open(uint pid, long created, uint access, out Result err)
     {
+        if (pid <= 4 || pid == (uint)Environment.ProcessId) { err = Result.Refused; return IntPtr.Zero; }
         IntPtr h = OpenProcess(access | PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
         if (h == IntPtr.Zero)
         {
             // Windows also says "access denied" for a process that has just exited: only a live one needs administrator.
-            err = Marshal.GetLastWin32Error() == 5 && Alive(pid, created) ? Result.Denied : Result.Gone;
+            err = Marshal.GetLastWin32Error() == 5 ? DeniedOrRefused(pid, created) : Result.Gone;
             return IntPtr.Zero;
         }
-        if (!Same(h, created))
-        {
-            CloseHandle(h);
-            err = Result.Gone;
-            return IntPtr.Zero;
-        }
-        err = Result.Ok;
-        return h;
+        err = !Same(h, created) ? Result.Gone : ProcPolicy.OwnerRefusalCached(h, pid) is not null ? Result.Refused : Result.Ok;
+        if (err == Result.Ok) return h;
+        CloseHandle(h);
+        return IntPtr.Zero;
     }
 
     static bool Same(IntPtr h, long created) =>
         (created == 0 || GetProcessTimes(h, out long c, out _, out _, out _) && c == created)
         && GetExitCodeProcess(h, out uint code) && code == 259 /* STILL_ACTIVE */;
 
-    static bool Alive(uint pid, long created)
+    /// <summary>Windows refused the access: gone, refused by the owner rule anyway (read on a query-only handle), or needs administrator.</summary>
+    static Result DeniedOrRefused(uint pid, long created)
     {
         IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-        if (h == IntPtr.Zero) return Marshal.GetLastWin32Error() == 5; // not even queryable: a protected, running process
-        try { return Same(h, created); }
+        if (h == IntPtr.Zero) return Marshal.GetLastWin32Error() == 5 ? Result.Denied : Result.Gone; // not even queryable: a protected, running process
+        try { return !Same(h, created) ? Result.Gone : ProcPolicy.OwnerRefusalCached(h, pid) is not null ? Result.Refused : Result.Denied; }
         finally { CloseHandle(h); }
     }
 
@@ -168,18 +172,17 @@ internal static unsafe class RulesOs
         finally { CloseHandle(h); }
     }
 
+    /// <summary>
+    /// Rules close only the user's own processes outside session 0, never a critical one (<see cref="Open"/>): also when
+    /// ResourceLens runs as administrator, where Windows alone would let it end other users' and the system's processes
+    /// (security review 9, H1).
+    /// </summary>
     public static Result Kill(uint pid, long created)
     {
         if (pid <= 4 || pid == (uint)Environment.ProcessId) return Result.Skipped;
         IntPtr h = Open(pid, created, PROCESS_TERMINATE, out var res);
         if (h == IntPtr.Zero) return res;
-        try
-        {
-            // Rules close only the user's own processes outside session 0, never a critical one: also when ResourceLens runs
-            // as administrator, where Windows alone would let it end other users' and the system's processes (security review 9).
-            if (ProcPolicy.OwnerRefusal(h, pid) is not null) return Result.Denied;
-            return TerminateProcess(h, 1) ? Result.Ok : Err(Marshal.GetLastWin32Error());
-        }
+        try { return TerminateProcess(h, 1) ? Result.Ok : Err(Marshal.GetLastWin32Error()); }
         finally { CloseHandle(h); }
     }
 

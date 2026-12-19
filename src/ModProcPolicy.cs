@@ -110,20 +110,74 @@ internal static class ProcPolicy
     /// <summary>
     /// The part of <see cref="Refuse"/> that needs no name, on an opened process (at least query-limited access): the
     /// kernel's critical flag, the system session 0, and the owner (the token's user must be the one running ResourceLens).
-    /// Also used by the actions that name a process by PID only ("End task" in the main table, the rules' "disallowed" and
-    /// instance limit). Needed even though Windows checks access: an elevated ResourceLens holds the debug privilege
-    /// (.NET's process class turns it on in every elevated process), and with it Windows lets it end almost any process.
+    /// Also used by the actions that name a process by PID only ("End task", priority and efficiency mode in the main table)
+    /// and by every change the rules and ProBalance make (priority, affinity, EcoQoS, I/O priority, closing). Needed even
+    /// though Windows checks access: an elevated ResourceLens holds the debug privilege (.NET's process class turns it on in
+    /// every elevated process), and with it Windows lets it end or change almost any process.
     /// </summary>
-    public static string? OwnerRefusal(IntPtr h, uint pid)
+    public static string? OwnerRefusal(IntPtr h, uint pid) =>
+        ProcNative.IsProcessCritical(h, out int flag) && flag != 0 ? "critical" : OwnerPart(h, pid);
+
+    /// <summary>Session and token user of an opened process (the part of <see cref="OwnerRefusal"/> that never changes while it lives).</summary>
+    static string? OwnerPart(IntPtr h, uint pid)
     {
-        if (ProcNative.IsProcessCritical(h, out int critical) && critical != 0) return "critical";
         // by PID, but safe: the open handle keeps the process object, so its PID cannot be given to another process meanwhile
-        if (!ProcNative.ProcessIdToSessionId(pid, out uint session)) return "access-denied";
+        bool known = ProcNative.ProcessIdToSessionId(pid, out uint session);
+        return OwnerDecision(false, known, session, known && session != 0 ? ProcNative.UserSid(h) : null, MySid);
+    }
+
+    /// <summary>
+    /// The owner rule as a pure decision (for the self-test's table): the critical flag, then the session (unknown =
+    /// refused), then the token user, which must be <paramref name="mine"/> (an unreadable owner is not provably the user's own).
+    /// </summary>
+    internal static string? OwnerDecision(bool critical, bool sessionKnown, uint session, byte[]? sid, byte[] mine)
+    {
+        if (critical) return "critical";
+        if (!sessionKnown) return "access-denied";
         if (session == 0) return "session0";
-        byte[]? sid = ProcNative.UserSid(h);
-        if (sid is null) return "access-denied"; // the owner cannot be read: not provably the user's own
-        if (!sid.AsSpan().SequenceEqual(MySid)) return "not-yours";
+        if (sid is null || mine.Length == 0) return "access-denied";
+        if (!sid.AsSpan().SequenceEqual(mine)) return "not-yours";
         return null;
+    }
+
+    static readonly Dictionary<(uint, long), string?> OwnerCache = new();
+    static readonly object OwnerGate = new();
+
+    /// <summary>
+    /// <see cref="OwnerRefusal"/> for the automatic paths (rules, ProBalance), which may ask about the same process again
+    /// (ProBalance restrains and restores it, a rule is applied again from the page): the session and token-user answer is
+    /// kept per process (PID and start time, read from the handle itself), so a process is looked up once in its life. The
+    /// critical flag is read every time (a process can set it on itself later; one cheap query on the open handle).
+    /// </summary>
+    public static string? OwnerRefusalCached(IntPtr h, uint pid)
+    {
+        if (ProcNative.IsProcessCritical(h, out int flag) && flag != 0) return "critical";
+        long created = ProcNative.CreatedMs(h);
+        if (created == 0) return OwnerPart(h, pid); // no start time to key on: not remembered
+        lock (OwnerGate)
+            if (OwnerCache.TryGetValue((pid, created), out var hit)) return hit;
+        string? why = OwnerPart(h, pid);
+        lock (OwnerGate)
+        {
+            if (OwnerCache.Count > 4096) OwnerCache.Clear();
+            OwnerCache[(pid, created)] = why;
+        }
+        return why;
+    }
+
+    static readonly HashSet<string> Noted = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// One line in errors.log the first time a feature skips a program by the owner rule (per feature and program name in
+    /// this run), not one per process or sample: a refused program that keeps restarting does not fill the log.
+    /// </summary>
+    public static void NoteRefusal(string feature, string name)
+    {
+        lock (Noted)
+        {
+            if (Noted.Count >= 256 || !Noted.Add(feature + "|" + name)) return;
+        }
+        Log.Write($"{feature}: {name} skipped: another user's, a system (session 0) or a critical process (not changed by ResourceLens)");
     }
 
     /// <summary>Is this process one of ResourceLens's own descendants (WebView2's browser, GPU, renderer… processes)?</summary>

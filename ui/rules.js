@@ -20,6 +20,7 @@
     'rl.chip.limit': 'أقصى عدد نسخ', 'rl.chip.plan': 'خطة الطاقة', 'rl.chip.block': 'ممنوع من العمل', 'rl.chip.none': 'لا تغيّر شيئاً',
     'rl.on': 'تشغيل', 'rl.off': 'إيقاف',
     'rl.deniedN': 'تعذّر تطبيقها على {n} عملية: تحتاج صلاحيات المسؤول',
+    'rl.refusedN': 'تخطّت {n} عملية لمستخدم آخر أو للنظام: لا يغيّرها ResourceLens',
     'rl.prio.idle': 'منخفضة', 'rl.prio.below': 'أقل من العادية', 'rl.prio.normal': 'عادية', 'rl.prio.above': 'أعلى من العادية',
     'rl.prio.high': 'مرتفعة', 'rl.prio.realtime': 'الوقت الحقيقي',
     'rl.io.low': 'منخفضة', 'rl.io.normal': 'عادية',
@@ -70,6 +71,7 @@
     'rl.savedApplied': 'تم، وطُبّقت الآن على {n} عملية.',
     'rl.savedKilled': 'تم، وأُغلقت {n} عملية.',
     'rl.needAdmin': '{n} عملية تحتاج صلاحيات المسؤول.',
+    'rl.refused': 'تُخطّيت {n} عملية لمستخدم آخر أو للنظام (الجلسة 0) أو حرجة.',
     'rl.quickSaved': 'سيعمل {n} دائماً بأولوية «{p}».',
     'rl.menu.create': 'إنشاء قاعدة لهذا البرنامج…',
     'rl.menu.edit': 'تعديل قاعدة هذا البرنامج…',
@@ -90,6 +92,7 @@
     'rl.pb.active': 'المقيّدة الآن',
     'rl.pb.activeRow': 'من {from} إلى {to} · يستهلك {cpu} · منذ {d}',
     'rl.pb.denied': 'تخطّى برامج تحتاج صلاحيات المسؤول: {n}',
+    'rl.pb.refused': 'تخطّى برامج لمستخدمين آخرين أو للنظام، لا يغيّرها ResourceLens: {n}',
     'rl.pb.turnedOn': 'ProBalance يعمل الآن.', 'rl.pb.turnedOff': 'أُوقف ProBalance وعادت الأولويات كما كانت.',
     // power plans
     'rl.pw.title': 'خطة الطاقة',
@@ -115,6 +118,7 @@
     'rl.why.exit': 'أُغلق ResourceLens', 'rl.why.excluded': 'أُضيف إلى الاستثناءات', 'rl.why.changed': 'غيّرها برنامج آخر فتُركت كما هي',
     'rl.ev.rule': 'طُبّقت القاعدة على {n} ({k} عملية).',
     'rl.ev.denied': 'تعذّر تطبيق القاعدة على {n}: {k} عملية تحتاج صلاحيات المسؤول.',
+    'rl.ev.refused': 'تخطّت القاعدة {n}: {k} عملية لمستخدم آخر أو للنظام أو حرجة، ولا يغيّرها ResourceLens.',
     'rl.ev.failed': 'تعذّر تطبيق القاعدة على {n} ({k} عملية).',
     'rl.ev.kill': 'أُغلق {n} لأنه ممنوع من العمل ({k} عملية).',
     'rl.ev.limit': 'أُغلقت {k} نسخة زائدة من {n} (الحد {l}).',
@@ -144,6 +148,7 @@
     'rl.chip.limit': 'Max instances', 'rl.chip.plan': 'Power plan', 'rl.chip.block': 'Not allowed to run', 'rl.chip.none': 'Changes nothing',
     'rl.on': 'On', 'rl.off': 'Off',
     'rl.deniedN': "Couldn't apply to {n} processes: they need administrator rights",
+    'rl.refusedN': 'Skipped {n} processes of another user or the system: ResourceLens does not change them',
     'rl.prio.idle': 'Low', 'rl.prio.below': 'Below normal', 'rl.prio.normal': 'Normal', 'rl.prio.above': 'Above normal',
     'rl.prio.high': 'High', 'rl.prio.realtime': 'Realtime',
     'rl.io.low': 'Low', 'rl.io.normal': 'Normal',
@@ -193,6 +198,7 @@
     'rl.savedApplied': 'Done — applied to {n} running processes now.',
     'rl.savedKilled': 'Done — {n} processes were closed.',
     'rl.needAdmin': '{n} processes need administrator rights.',
+    'rl.refused': 'Skipped {n} processes of another user, the system (session 0) or critical.',
     'rl.quickSaved': '{n} will always run at "{p}" priority.',
     'rl.menu.create': 'Create rule for this app…',
     'rl.menu.edit': 'Edit the rule for this app…',
@@ -212,6 +218,7 @@
     'rl.pb.active': 'Restrained now',
     'rl.pb.activeRow': '{from} → {to} · using {cpu} · for {d}',
     'rl.pb.denied': 'Skipped apps that need administrator rights: {n}',
+    'rl.pb.refused': 'Skipped apps of other users or the system, which ResourceLens does not change: {n}',
     'rl.pb.turnedOn': 'ProBalance is on.', 'rl.pb.turnedOff': 'ProBalance is off; priorities are back to what they were.',
     'rl.pw.title': 'Power plan',
     'rl.pw.desc': 'The plan in use now — switch with one click. Any rule can also switch the plan while its app runs.',
@@ -235,6 +242,7 @@
     'rl.why.exit': 'ResourceLens closed', 'rl.why.excluded': 'it was excluded', 'rl.why.changed': 'another app had changed it, so it was left alone',
     'rl.ev.rule': 'Rule applied to {n} ({k} processes).',
     'rl.ev.denied': "Couldn't apply the rule to {n}: {k} processes need administrator rights.",
+    'rl.ev.refused': 'The rule skipped {n}: {k} processes of another user, the system or critical; ResourceLens does not change them.',
     'rl.ev.failed': "Couldn't apply the rule to {n} ({k} processes).",
     'rl.ev.kill': 'Closed {n} — it is not allowed to run ({k} processes).',
     'rl.ev.limit': 'Closed {k} extra instances of {n} (limit {l}).',
@@ -252,7 +260,7 @@
     'a1841308-3541-4fab-bc81-f71556f20b4a': 'saver',
     'e9a42b02-d5df-448d-aa00-03f14749eb61': 'ultimate',
   };
-  const GROUP = { restrain: 'balance', restore: 'balance', pbOn: 'balance', pbOff: 'balance', rule: 'rules', denied: 'warn', kill: 'bad', limit: 'bad', plan: 'power', planRestore: 'power' };
+  const GROUP = { restrain: 'balance', restore: 'balance', pbOn: 'balance', pbOff: 'balance', rule: 'rules', denied: 'warn', refused: 'warn', kill: 'bad', limit: 'bad', plan: 'power', planRestore: 'power' };
   const SVG = {
     search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
     plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
@@ -306,6 +314,7 @@
   function resultText(res) {
     const parts = [res.killed ? t('rl.savedKilled', { n: res.killed }) : res.applied ? t('rl.savedApplied', { n: res.applied }) : t('rl.saved')];
     if (res.denied) parts.push(t('rl.needAdmin', { n: res.denied }));
+    if (res.refused) parts.push(t('rl.refused', { n: res.refused }));
     return parts.join(' ');
   }
 
@@ -432,7 +441,7 @@
     host.innerHTML = `<table><thead><tr><th>${t('rl.col.app')}</th><th>${t('rl.col.settings')}</th><th>${t('rl.col.state')}</th><th></th></tr></thead><tbody>
       ${rows.map((r) => `<tr data-id="${esc(r.id)}" class="${r.enabled ? '' : 'rl-off'}">
         <td class="rl-app-cell"><div class="icon-cell">${appIcon(r)}<div><b dir="auto">${esc(appLabel(r))}</b><span><span class="num">${esc(r.name)}</span>${r.running ? ` · <span class="rl-run">${t('rl.runningN', { n: N(r.running) })}</span>` : ''}</span></div></div></td>
-        <td class="rl-sum"><div class="rl-chips">${chips(r)}</div>${r.stats?.denied ? `<div class="rl-warn">${t('rl.deniedN', { n: N(r.stats.denied) })}</div>` : ''}</td>
+        <td class="rl-sum"><div class="rl-chips">${chips(r)}</div>${r.stats?.denied ? `<div class="rl-warn">${t('rl.deniedN', { n: N(r.stats.denied) })}</div>` : ''}${r.stats?.refused ? `<div class="rl-warn">${t('rl.refusedN', { n: N(r.stats.refused) })}</div>` : ''}</td>
         <td><div class="rl-state"><label class="switch" title="${esc(r.enabled ? t('rl.enabled') : t('rl.disabled'))}"><input type="checkbox" data-en ${r.enabled ? 'checked' : ''}><i></i></label><span>${r.enabled ? t('rl.enabled') : t('rl.disabled')}</span></div></td>
         <td><div class="row-btns">
           <button class="mini-btn" data-act="apply" ${r.enabled && r.running ? '' : 'disabled'}>${t('rl.applyNow')}</button>
@@ -529,7 +538,8 @@
     k.innerHTML = [['rl.pb.now', pb.active.length], ['rl.pb.today', pb.today], ['rl.pb.session', pb.session]]
       .map(([l, v]) => `<div class="mini"><span>${t(l)}</span><b class="tnum">${fmtNum(v, 0)}</b></div>`).join('');
     $('#rlPbActive').innerHTML = (pb.active.length ? `<div class="rl-sub">${t('rl.pb.active')}</div><div class="rl-list">${pb.active.map((e) => `<div class="rl-li">${appIcon(e)}<div class="rl-li-nm"><b dir="auto">${esc(appLabel(e))} <span class="muted num">PID ${e.pid}</span></b><span>${t('rl.pb.activeRow', { from: t(`rl.prio.${e.from}`), to: t(`rl.prio.${e.to}`), cpu: N(fmtPct(e.cpu)), d: fmtDur(Date.now() - e.since) })}</span></div></div>`).join('')}</div>` : '')
-      + (pb.denied.length ? `<div class="note warn">${t('rl.pb.denied', { n: `<span class="num">${esc(pb.denied.join(listSep()))}</span>` })}</div>` : '');
+      + (pb.denied.length ? `<div class="note warn">${t('rl.pb.denied', { n: `<span class="num">${esc(pb.denied.join(listSep()))}</span>` })}</div>` : '')
+      + (pb.refused?.length ? `<div class="note warn">${t('rl.pb.refused', { n: `<span class="num">${esc(pb.refused.join(listSep()))}</span>` })}</div>` : '');
   }
   async function savePb(patch, refocus) {
     const was = st.pb.config.enabled;
@@ -606,6 +616,7 @@
       case 'restore': return t('rl.ev.restore', { n, to: t(`rl.prio.${d.to}`), d: fmtDur(d.ms), why: t(`rl.why.${d.why}`) });
       case 'rule': return t('rl.ev.rule', { n, k: N(d.n) });
       case 'denied': return d.n ? t('rl.ev.denied', { n, k: N(d.n) }) : t('rl.ev.failed', { n, k: N(d.failed) });
+      case 'refused': return t('rl.ev.refused', { n, k: N(d.n) });
       case 'kill': return t('rl.ev.kill', { n, k: N(d.n) });
       case 'limit': return t('rl.ev.limit', { n, k: N(d.n), l: N(d.limit) });
       case 'plan': return t(d.ok ? 'rl.ev.plan' : 'rl.ev.planFail', { n, p: esc(d.toName || planName(d.to)) });
@@ -796,7 +807,7 @@
   async function quick(name, prio) {
     const res = await call('rules.save', { rule: { name, priority: prio, enabled: true }, merge: true });
     if (!res.ok) { toast(errText(res), 5000); return; }
-    toast(`${t('rl.quickSaved', { n: bare(name), p: t(`rl.prio.${prio}`) })}${res.denied ? ` ${t('rl.needAdmin', { n: res.denied })}` : ''}`, 4500);
+    toast(`${t('rl.quickSaved', { n: bare(name), p: t(`rl.prio.${prio}`) })}${res.denied ? ` ${t('rl.needAdmin', { n: res.denied })}` : ''}${res.refused ? ` ${t('rl.refused', { n: res.refused })}` : ''}`, 4500);
     if (setRules(await call('rules.list')) && state.page === 'rules') { renderRules(); renderPlans(); }
   }
   PROC_MENU_EXT.push((sel, app) => {
