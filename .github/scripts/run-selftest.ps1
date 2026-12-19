@@ -21,10 +21,87 @@ $env:RESOURCELENS_DATADIR = $data
 $report = Join-Path $env:TEMP 'resourcelens-selftest.txt'
 Remove-Item $report -Force -ErrorAction SilentlyContinue
 
-# The app is a GUI-subsystem exe: Start-Process -Wait is what waits for it.
-$p = Start-Process -FilePath $Exe -ArgumentList '--selftest' -PassThru -WindowStyle Hidden
-if (-not $p.WaitForExit(900000)) { $p.Kill(); throw 'selftest did not finish in 15 minutes' }
-$code = $p.ExitCode
+# A GitHub-hosted runner runs every step as an administrator, and ResourceLens refuses --selftest in an elevated
+# process on purpose (ElevatedStart.RefusedSwitch). So on an elevated runner the self-test is started as a normal user:
+# the same account with a Safer "normal user" token (Administrators becomes deny-only, admin privileges are removed)
+# at medium integrity, which is what `runas /trustlevel:0x20000` does. The app's own rule is not changed. The child
+# inherits this process's environment, so RESOURCELENS_DATADIR above still applies.
+$elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($elevated) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class RlNormalUser
+{
+    [StructLayout(LayoutKind.Sequential)] struct SidAndAttributes { public IntPtr Sid; public uint Attributes; }
+    [StructLayout(LayoutKind.Sequential)] struct TokenMandatoryLabel { public SidAndAttributes Label; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct StartupInfo
+    {
+        public int cb; public string lpReserved, lpDesktop, lpTitle;
+        public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+        public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct ProcessInformation { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool SaferCreateLevel(uint scope, uint level, uint flags, out IntPtr h, IntPtr reserved);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool SaferComputeTokenFromLevel(IntPtr level, IntPtr inToken, out IntPtr outToken, uint flags, IntPtr reserved);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool SaferCloseLevel(IntPtr h);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool ConvertStringSidToSidW(string s, out IntPtr sid);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetTokenInformation(IntPtr t, int cls, ref TokenMandatoryLabel tml, int len);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool CreateProcessAsUserW(IntPtr token, string app, StringBuilder cmd, IntPtr pa, IntPtr ta, bool inherit,
+        uint flags, IntPtr env, string dir, ref StartupInfo si, out ProcessInformation pi);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateProcess(IntPtr h, uint code);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr h);
+
+    static Exception Fail(string what) { return new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), what); }
+
+    // Returns the exit code, or -1 on timeout (the process is then ended).
+    public static int Run(string exe, string args, uint timeoutMs)
+    {
+        IntPtr level, token, sid;
+        if (!SaferCreateLevel(2 /*USER*/, 0x20000 /*NORMALUSER*/, 1 /*OPEN*/, out level, IntPtr.Zero)) throw Fail("SaferCreateLevel");
+        try { if (!SaferComputeTokenFromLevel(level, IntPtr.Zero, out token, 0, IntPtr.Zero)) throw Fail("SaferComputeTokenFromLevel"); }
+        finally { SaferCloseLevel(level); }
+        try
+        {
+            if (!ConvertStringSidToSidW("S-1-16-8192", out sid)) throw Fail("ConvertStringSidToSid");
+            try
+            {
+                var tml = new TokenMandatoryLabel { Label = new SidAndAttributes { Sid = sid, Attributes = 0x20 /*SE_GROUP_INTEGRITY*/ } };
+                if (!SetTokenInformation(token, 25 /*TokenIntegrityLevel*/, ref tml, Marshal.SizeOf(typeof(TokenMandatoryLabel)))) throw Fail("SetTokenInformation");
+            }
+            finally { LocalFree(sid); }
+            var si = new StartupInfo(); si.cb = Marshal.SizeOf(typeof(StartupInfo));
+            ProcessInformation pi;
+            var cmd = new StringBuilder("\"" + exe + "\" " + args);
+            if (!CreateProcessAsUserW(token, exe, cmd, IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, null, ref si, out pi)) throw Fail("CreateProcessAsUser");
+            try
+            {
+                if (WaitForSingleObject(pi.hProcess, timeoutMs) != 0) { TerminateProcess(pi.hProcess, 1); return -1; }
+                uint code; GetExitCodeProcess(pi.hProcess, out code); return (int)code;
+            }
+            finally { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
+        }
+        finally { CloseHandle(token); }
+    }
+}
+'@
+    Write-Host 'Runner is elevated: starting --selftest as a normal user (Safer normal-user token, medium integrity).'
+    $code = [RlNormalUser]::Run((Resolve-Path $Exe).Path, '--selftest', 900000)
+    if ($code -eq -1) { throw 'selftest did not finish in 15 minutes' }
+} else {
+    # The app is a GUI-subsystem exe: Start-Process -Wait is what waits for it.
+    $p = Start-Process -FilePath $Exe -ArgumentList '--selftest' -PassThru -WindowStyle Hidden
+    if (-not $p.WaitForExit(900000)) { $p.Kill(); throw 'selftest did not finish in 15 minutes' }
+    $code = $p.ExitCode
+}
 
 $summary = New-Object System.Collections.Generic.List[string]
 $summary.Add('## ResourceLens --selftest on the runner')
