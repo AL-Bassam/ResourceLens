@@ -103,7 +103,7 @@ Combine it with `--check` to see how every page behaves without those readings.
   per-core CPU temperatures would need a kernel driver, which the project deliberately avoids.
 - NVIDIA's NVML is not used: polling it keeps a laptop's discrete GPU awake, and D3DKMT already provides its
   temperature and clocks.
-- The main build is x64. On Windows 11 on ARM it runs under emulation (untested); the installer refuses Windows 10 on ARM. An ARM64 build exists (`build-setup-arm64.ps1`, see "ARM64" below): untested.
+- The main build is x64. On Windows 11 on ARM it runs under emulation (untested); the installer refuses Windows 10 on ARM. An ARM64 build exists (`build-setup-arm64.ps1`, see "ARM64" above): untested.
 
 > **Running from inside another app:** an app packaged with MSIX (for example the Claude desktop app, or a Store
 > messaging app) redirects `%LOCALAPPDATA%` writes from programs it starts into its own private storage. ResourceLens
@@ -139,13 +139,15 @@ Combine it with `--check` to see how every page behaves without those readings.
 | `src/Autostart.cs`, `src/Uninstaller.cs`, `src/Sandbox.cs` | Autostart (the Run key only; finds and, on the user's click, removes the elevated logon task 1.4.x left), uninstall, container detection |
 | `src/ElevatedStart.cs` | What an elevated start refuses, and the fixed-path report write of `--selftest-admin` |
 | `src/ElevatedHelper.cs`, `src/ElevatedClient.cs` | The short-lived elevated helper (`--elevated-op`): its fixed list of operations, and how the app starts it |
+| `src/UpdateChecker.cs`, `src/TrayUpdate.cs`, `ui/update.js` | The optional update notice (off by default; the only code allowed to make an HTTP request) and its Settings row |
+| `src/ModProcPolicy.cs` | The process policy: which processes ResourceLens may end or change (your own, never critical, session 0 or another user's), also when it runs as administrator |
 | `src/ServiceControl.cs` | Which services may be started or stopped, and doing it through the Service Control Manager |
 | `src/StoreBackup.cs` | Schema version, and a checked backup of `history.db` before any schema change |
 | `src/RecordingPause.cs` | Pausing the recording (15 minutes, 1 hour, until restart, until resumed) |
 | `src/StartupTrace.cs` | Startup timing marks (`--startup-trace`) |
 | `ui/safety.*` | Pause control, privacy card, ACPI choice and notice, history backups, protected services |
 | `src/AppCheck.cs`, `src/AppCheckMcp.cs`, `src/AppCheckDisk.cs` | The `--check` release check |
-| `src/SelfTest.cs`, `src/SelfTestSafety.cs`, `src/SelfTestMcp.cs`, `src/SelfTestDisk.cs` | `--selftest` (the MCP part starts `--mcp` as a child on a copy of `history.db` and runs the leak check; the disk part tests the driver rule and the parsers on made-up values and reads the health of the disks the rule allows), `--selftest-admin`, `--bench`, `--probe-sensors` |
+| `src/SelfTest.cs`, `src/SelfTestSafety.cs`, `src/SelfTestMcp.cs`, `src/SelfTestDisk.cs`, `src/SelfTestSecurity.cs`, `src/SelfTestUpdate.cs` | `--selftest` (the MCP part starts `--mcp` as a child on a copy of `history.db` and runs the leak check; the disk part tests the driver rule and the parsers on made-up values and reads the health of the disks the rule allows), `--selftest-admin`, `--bench`, `--probe-sensors` |
 | `setup/` | The installer |
 | `ui/` | The dashboard: HTML/CSS/JS, ECharts and the IBM Plex Sans Arabic font, all local |
 
