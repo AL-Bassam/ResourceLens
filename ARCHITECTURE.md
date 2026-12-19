@@ -112,7 +112,7 @@
 
 ### 6.4 الإعدادات (`src/AppSettings.cs`)
 
-القيم الافتراضية المتحقَّق منها: `IntervalSeconds=5`، `TopProcesses=20` (5–100)، `TopInstances=30` (5–200؛ منزلق الواجهة يقف عند 100)، `RecordWindowTitles=true`، `FullResolutionDays=7`، `RetentionDays=30`، `TrackSensors=true`، `PerProcessNetwork=true`، `EfficiencyMode=true`، `Autostart=true`، `AutostartElevated=false` (**أُزيل في مراجعة 1-م**: قيمة محفوظة من 1.4.x لا تُقرأ وتسقط عند الحفظ التالي؛ وأُضيف `LegacyTaskNotice` 0/1/2 يملكه التطبيق، القسم 12)، `AlertsEnabled=true` (الذاكرة 90%، المعالج 95%، الحرارة 90°م، الاستمرار 60 ثانية)، `OverlayEnabled=false`، `Theme="dark"`، واللغة من لغة عرض Windows.
+القيم الافتراضية المتحقَّق منها: `IntervalSeconds=5`، `TopProcesses=20` (5–100)، `TopInstances=30` (5–200؛ منزلق الواجهة يقف عند 100)، `RecordWindowTitles=true`، `FullResolutionDays=7`، `RetentionDays=30`، `TrackSensors=true`، `PerProcessNetwork=true`، `EfficiencyMode=true`، `Autostart=true`، `AutostartElevated=false` (**أُزيل في مراجعة 1-م**: قيمة محفوظة من 1.4.x لا تُقرأ وتسقط عند الحفظ التالي؛ وأُضيف `LegacyTaskNotice` 0/1/2 يملكه التطبيق، القسم 12)، `AlertsEnabled=true` (الذاكرة 90%، المعالج 95%، الحرارة 90°م، الاستمرار 60 ثانية)، `OverlayEnabled=false`، `Theme="dark"`، واللغة من لغة عرض Windows. وللمراحل 5–8: `ReverseDns=true` (`AppSettingsSys.cs`، س3)، `McpEnabled=false` (المرحلة 7)، `UpdateCheck=false` (المرحلة 8، س2: إشعار فقط)، ومعهما `UpdateLastCheck` و`UpdateNotifiedTag` يملكهما التطبيق ولا تكتبهما صفحة الإعدادات (`AppSettingsUpdate.cs`).
 
 ## 7. نمط الوحدات الإضافية (`src/Features.cs`)
 

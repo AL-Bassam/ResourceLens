@@ -31,6 +31,7 @@ It runs in the notification area. While recording in the background it uses abou
 - Export any period (all stored data, since boot, or custom dates) to CSV, or to a self-describing JSON file intended for analysis with an AI assistant, with its approximate size shown beforehand.
 - Disk health: the NVMe health log (and SMART attributes for SATA disks when ResourceLens runs as administrator), read only when you ask, and only from disks run by drivers built into Windows.
 - A read-only MCP server (`ResourceLens.exe --mcp`, off by default) so an AI app you run can ask about your PC; it never shows window titles, command lines or network addresses.
+- An optional new-version notice (off by default, notify only: nothing is downloaded or run).
 - Arabic and English interface, light and dark themes.
 
 ## Screenshots
@@ -102,6 +103,13 @@ The following do not: Windows asks for approval for each action, and only that a
 - enabling or disabling startup items that apply to all users;
 - closing a TCP connection of one of your own programs (not of system programs, services or another user).
 
+When ResourceLens itself runs as administrator it applies extra limits, so the higher rights are not used against other users or against protection software:
+
+- Ending tasks and every change to a process (priority and efficiency mode, and everything rules and ProBalance do) are limited to processes of your own account: never another user's, a system account's, session 0 or a critical process. A skipped process is shown as "skipped".
+- Blocking an app's network refuses security programs (Microsoft Defender, Windows Security, SmartScreen, Sysmon, and any antivirus or firewall registered in Windows Security); the elevated helper refuses them itself.
+- Deleting and restoring your own startup items is refused while ResourceLens runs as administrator (they never need it; open it normally), and covers only the usual file types in the real Startup folder inside your profile.
+- Startup items, icons and descriptions whose file is on a network share or mapped network drive are not opened, so ResourceLens does not connect to that server.
+
 ResourceLens starts with Windows as a standard user only. The "start with Windows as administrator" option of the 1.4.x versions has been removed: it started ResourceLens with administrator rights at every sign-in without Windows asking, from a folder the user's own programs can change. If the task that option created is still there, ResourceLens offers to remove it (administrator approval once), and uninstalling removes it too.
 
 ## Privacy
@@ -110,8 +118,10 @@ ResourceLens starts with Windows as a standard user only. The "start with Window
 - The title of the foreground window is recorded. This can be turned off in Settings.
 - Process command lines are stored to identify processes. Values that look like passwords or access tokens are masked.
 - Export files are created only on request and saved where you choose.
-- The only two connections ResourceLens makes on its own: **(1) the reverse DNS lookup** on the Network page: it asks the DNS server Windows uses for the name of each remote address in the connections table. It can be turned off in **Network › Network settings › Show host names**; then no such request is sent and addresses are shown as numbers only. "Search online" opens your browser when you ask for it.
+- These are all the connections ResourceLens can make, and none of them sends your data:
+- **(1) The reverse DNS lookup** on the Network page: it asks the DNS server Windows uses for the name of each remote address in the connections table. It is **on by default** and can be turned off in **Network › Network settings › Show host names**; then no such request is sent and addresses are shown as numbers only.
 - **(2) The new-version notice, which is off by default.** When you turn it on in **Settings › Privacy**, ResourceLens sends one HTTPS request to `https://api.github.com/repos/AL-Bassam/ResourceLens/releases/latest` at start and then at most once every 7 days (and when you press "Check now"), and compares the latest release number with yours. GitHub then learns your IP address and that the app checked; no identifier of your PC or account and no cookies are sent (the agent sent is only `ResourceLens/<version>`). **Nothing is downloaded or run**: if a newer release exists a notice appears, and the release page opens in your browser only when you click. Any failure of the check is silent. With the switch off, no such request is ever sent.
+- **(3) "Search online"** in the process menu: it does nothing until you click it; then it opens your browser on a Bing search for the process name and description, and ResourceLens itself makes no request.
 - Startup items you delete are kept in `startup-deleted.json` in the data folder (the newest 30) so they can be restored.
 - The MCP server is off by default and works only over stdin/stdout with the app that starts it; it opens no network port.
 

@@ -94,7 +94,7 @@ The workflow signs only when the secret and all six non-optional variables exist
 
 ## Privacy
 
-See the privacy section of the README: [English](README.en.md#privacy) · [العربية](README.md#الخصوصية). In short: all data stays on the PC; ResourceLens has no telemetry; its only network requests are the optional ones described there (reverse DNS on the Network page, and the update notice, which is **off** by default).
+See the privacy section of the README: [English](README.en.md#privacy) · [العربية](README.md#الخصوصية). In short: all data stays on the PC; ResourceLens has no telemetry; its only network requests are the optional ones described there (reverse DNS on the Network page, which can be switched off; and the update notice, which is **off** by default). "Search online" in the process menu only opens your browser when you click it.
 
 ## Contact
 
