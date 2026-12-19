@@ -13,6 +13,13 @@ Build and release
 - The project now builds on GitHub Actions on every push and pull request, and a version tag makes a **draft** release with the installer and a SHA-256 file. Releases are not signed yet; `CODE_SIGNING_POLICY.md` describes the signing arrangement planned with SignPath Foundation, in which both `ResourceLens.exe` and the installer are signed.
 - An ARM64 build script (`build-setup-arm64.ps1`) for Windows 11 on ARM. **Untested**: it was built on an x64 PC and has never been run on ARM. AMD ADL sensors are disabled in it.
 
+Security (final security review)
+- When ResourceLens runs as administrator, "End process", "End process tree" and "End task" in the main table, and the rules' "Disallowed" and instance limit, now end only your own processes: never another user's, a system account's, a session-0 or a critical process. Before, Windows let the elevated app end almost any process.
+- The same rule now covers every change to a process: priority and efficiency mode in the main table, and everything rules and ProBalance do (priority, CPU cores, efficiency mode, I/O priority). A skipped process shows as "skipped" in the rule's result, the rules table, the Activity log and the ProBalance panel, and is noted once in `errors.log`.
+- Blocking an app's network refuses security programs, with a clear reason: Microsoft Defender and Defender for Endpoint, Windows Security, SmartScreen, Sysmon, and any antivirus or firewall registered in Windows Security. The elevated helper refuses them itself.
+- Deleting and restoring your own startup items is refused while ResourceLens runs as administrator (they never need it; open it normally). Only shortcut, program and script files that belong in the Startup folder (.lnk, .url, .exe, .bat, .cmd, .vbs) are deleted or restored, and only in the real Startup folder inside your profile: not one redirected elsewhere or reached through a link.
+- Startup items, process icons and descriptions, and service descriptions whose file is on a network share or a mapped network drive are no longer opened: listing them no longer connects to the server. Such items are shown without publisher and description.
+
 ## 1.6.0
 
 Disk health, a read-only MCP server, and services, startup and network management.
